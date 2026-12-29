@@ -30,7 +30,7 @@ const ready=()=>{
 };
 setTimeout(ready,300);
 `;
-async function mocked(page:Page,{signedIn=false,siteKey=true,reminders=false,available=false,failFirstScript=false,holdScriptReady=false}={}){
+async function mocked(page:Page,{signedIn=false,siteKey=true,reminders=false,available=false,failFirstScript=false,holdScriptReady=false,accountFailureStatus=400,accountFailureMessage='Synthetic rejection'}={}){
  const calls:{path:string;body:unknown}[]=[];
  let scripts=0;
  await page.route('https://challenges.cloudflare.com/**',r=>{
@@ -52,6 +52,7 @@ async function mocked(page:Page,{signedIn=false,siteKey=true,reminders=false,ava
   if(path==='/api/auth/refresh')return r.fulfill({status:401,json:{error:'Not signed in'}});
   calls.push({path,body:r.request().postDataJSON()});
   if(path==='/api/preferences')return r.fulfill({json:r.request().postDataJSON()});
+  if(path==='/api/account')return r.fulfill({status:accountFailureStatus,json:{error:accountFailureMessage}});
   return r.fulfill({status:400,json:{error:'Synthetic rejection'}});
  });
  await page.setViewportSize({width:320,height:844});
@@ -133,6 +134,33 @@ test('account deletion invalidates the challenge on close and on rejected passwo
  await expect(page.getByText('Synthetic rejection')).toBeVisible();
  await expect(remove).toBeDisabled();
  expect(calls).toHaveLength(1);expect(calls[0]).toMatchObject({path:'/api/account',body:{captchaToken:'synthetic-token-2'}});
+});
+
+test('password confirmation refusal never refreshes or replays deletion and retry needs a new challenge',async({page})=>{
+ const refreshes:string[]=[];
+ page.on('request',r=>{if(new URL(r.url()).pathname==='/api/auth/refresh')refreshes.push(r.url());});
+ const message='Password confirmation failed. Re-enter your PayFence password.';
+ const calls=await mocked(page,{signedIn:true,accountFailureStatus:403,accountFailureMessage:message});
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ await page.getByRole('button',{name:'Delete account',exact:true}).click();
+ const password=page.getByLabel('Current password');
+ await expect(password).toHaveAttribute('autocomplete','current-password');
+ await password.fill('synthetic-wrong-password');
+ await page.getByRole('button',{name:'Complete test challenge'}).click();
+ const remove=page.getByRole('button',{name:'Permanently delete',exact:true});
+ await remove.click();
+ await expect(page.getByText(message)).toBeVisible();
+ await expect(remove).toBeDisabled();
+ expect(calls).toHaveLength(1);
+ expect(refreshes).toHaveLength(0);
+ await password.fill('synthetic-new-password');
+ await page.getByRole('button',{name:'Complete test challenge'}).click();
+ await remove.click();
+ await expect(page.getByText(message)).toBeVisible();
+ expect(calls).toHaveLength(2);
+ expect(calls[0].body).toMatchObject({captchaToken:'synthetic-token-1'});
+ expect(calls[1].body).toMatchObject({captchaToken:'synthetic-token-2'});
+ expect(refreshes).toHaveLength(0);
 });
 
 test('unavailable delivery disables new opt-ins, but an existing opt-in can be revoked',async({page})=>{

@@ -3,7 +3,8 @@ let refreshing:Promise<boolean>|null=null;
 async function refresh(){if(!refreshing)refreshing=fetch('/api/auth/refresh',{method:'POST',credentials:'same-origin'}).then(r=>r.ok).catch(()=>false).finally(()=>refreshing=null);return refreshing;}
 export async function api<T>(path:string,method='GET',body?:unknown,retry=true):Promise<T>{
  const res=await fetch('/api/'+path,{method,credentials:'same-origin',headers:body!==undefined?{'Content-Type':'application/json'}:{},body:body!==undefined?JSON.stringify(body):undefined});
- if(res.status===401&&retry&&!['auth/login','auth/signup','auth/forgot','auth/refresh'].includes(path)&&await refresh())return api<T>(path,method,body,false);
+ // Password-confirmed deletion is never automatically replayed: the challenge is single-use.
+ if(res.status===401&&retry&&!['auth/login','auth/signup','auth/forgot','auth/refresh','account'].includes(path)&&await refresh())return api<T>(path,method,body,false);
  const result=await res.json().catch(()=>({error:'Service unavailable.'})) as {error?:string};
  if(!res.ok)throw new Error(result.error||'Request failed.');
  return result as T;

@@ -40,7 +40,21 @@ app.put('/api/subscriptions/:id',async c=>{const id=z.uuid().safeParse(c.req.par
 app.delete('/api/subscriptions/:id',async c=>{const id=z.uuid().safeParse(c.req.param('id'));if(!id.success)return c.json({error:'Invalid subscription.'},400);const {data,error}=await userClient(c.env,c.get('token')).from('subscriptions').delete().eq('id',id.data).select('id').maybeSingle();if(error)return c.json({error:'Unable to delete subscription.'},500);if(!data)return c.json({error:'Subscription not found.'},404);return c.json({ok:true});});
 app.get('/api/preferences',async c=>{const {data,error}=await userClient(c.env,c.get('token')).from('preferences').select('*').maybeSingle();if(error)return c.json({error:'Unable to load preferences.'},500);return c.json(data?{emailReminders:data.email_reminders,leadDays:data.lead_days}:defaultPrefs);});
 app.put('/api/preferences',async c=>{const x=await json(c,preferencesSchema);if(!x)return c.json({error:'Invalid reminder preferences.'},400);if(x.emailReminders&&!reminderDeliveryConfigured(c.env))return c.json({error:'Email delivery is not configured yet.'},503);const {error}=await userClient(c.env,c.get('token')).from('preferences').upsert({user_id:c.get('userId'),email_reminders:x.emailReminders,lead_days:x.leadDays});if(error)return c.json({error:'Unable to save preferences.'},500);return c.json(x);});
-app.delete('/api/account',async c=>{const x=await json(c,z.object({password:z.string().min(12).max(128),captchaToken:z.string().max(4096).optional()}));if(!x)return c.json({error:'Confirm your current password.'},400);if(missingChallenge(c,x.captchaToken))return c.json({error:'Complete the security check and try again.'},400);const {data,error}=await userClient(c.env).auth.signInWithPassword({email:c.get('email'),password:x.password,options:{captchaToken:x.captchaToken}});if(error||data.user?.id!==c.get('userId'))return c.json({error:'Password confirmation failed.'},401);const removed=await adminClient(c.env).auth.admin.deleteUser(c.get('userId'));if(removed.error)return c.json({error:'Account deletion failed.'},500);clear(c);return c.json({ok:true});});
+app.delete('/api/account',async c=>{
+ const x=await json(c,z.object({password:z.string().min(12).max(128),captchaToken:z.string().max(4096).optional()}));
+ if(!x)return c.json({error:'Confirm your current password.'},400);
+ if(missingChallenge(c,x.captchaToken))return c.json({error:'Complete the security check and try again.'},400);
+ const {data,error}=await userClient(c.env).auth.signInWithPassword({email:c.get('email'),password:x.password,options:{captchaToken:x.captchaToken}});
+ // The current session was authenticated above; a failed step-up is not a
+ // session-expiry response. Never invite the client to replay a CAPTCHA token.
+ if(error?.code==='captcha_failed')return c.json({error:'Security check expired or failed. Complete a new check and try again.'},403);
+ if(error?.status===429)return c.json({error:'Too many attempts. Wait a few minutes and try again.'},429);
+ if(error&&(!error.status||error.status>=500))return c.json({error:'Password confirmation temporarily unavailable. Try again later.'},503);
+ if(error||!data.session||!data.user?.email_confirmed_at||data.user.id!==c.get('userId'))return c.json({error:'Password confirmation failed. Re-enter your PayFence password.'},403);
+ const removed=await adminClient(c.env).auth.admin.deleteUser(c.get('userId'));
+ if(removed.error)return c.json({error:'Account deletion failed.'},500);
+ clear(c);return c.json({ok:true});
+});
 app.notFound(c=>c.json({error:'Not found.'},404));
 app.onError((_e,c)=>{console.error('PayFence request failed');return c.json({error:'Service temporarily unavailable.'},500);});
 export async function scheduleRenewals(env:Env){if(!env.RENEWALS||!reminderDeliveryConfigured(env))return;const {data,error}=await adminClient(env).rpc('enqueue_renewals');if(error)throw Error('Renewal enqueue failed');for(let i=0;i<data.length;i+=100)await env.RENEWALS.sendBatch(data.slice(i,i+100).map((row:{id:string})=>({body:{id:row.id}})));}

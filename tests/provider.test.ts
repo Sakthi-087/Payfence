@@ -13,7 +13,7 @@ const env:Env={
 const ctx={} as ExecutionContext;
 const user={id:'00000000-0000-4000-8000-000000000001',email:'fixture@example.com',email_confirmed_at:'2026-12-29T00:00:00Z',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},created_at:'2026-12-29T00:00:00Z'};
 const session={access_token:'test-access',refresh_token:'test-refresh',expires_in:3600,token_type:'bearer',user};
-const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
+const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','X-Supabase-Api-Version':'2024-01-01'}});
 async function request(path:string,method='GET',body?:unknown,cookie?:string,bindings:Env=env){
  const headers=new Headers({Origin:env.APP_ORIGIN!});if(body!==undefined)headers.set('Content-Type','application/json');if(cookie)headers.set('Cookie',cookie);
  return worker.fetch(new Request(env.APP_ORIGIN+'/api/'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)}),bindings,ctx);
@@ -107,6 +107,46 @@ describe('configured CAPTCHA and reminder capability',()=>{
   const calls=mockProvider(c=>{if(c.url.endsWith('/auth/v1/user'))return json(user);throw Error('Unexpected privileged action');});
   const response=await request('account','DELETE',{password:credentials.password},'pf_access=test-access',protectedEnv);
   expect(response.status).toBe(400);expect(calls).toHaveLength(1);
+ });
+ it.each([
+  ['invalid_credentials',400,403,'Password confirmation failed. Re-enter your PayFence password.'],
+  ['captcha_failed',400,403,'Security check expired or failed. Complete a new check and try again.'],
+  ['over_request_rate_limit',429,429,'Too many attempts. Wait a few minutes and try again.']
+ ] as const)('never deletes or returns a refreshable 401 for failed reauthentication: %s',async(code,providerStatus,status,message)=>{
+  const calls=mockProvider(c=>{
+   if(c.url.endsWith('/auth/v1/user'))return json(user);
+   if(c.url.includes('/auth/v1/token?grant_type=password'))return json({code,message:'Synthetic refusal'},providerStatus);
+   throw Error('Unexpected privileged action');
+  });
+  const response=await request('account','DELETE',{password:credentials.password,captchaToken:'synthetic-challenge'},'pf_access=test-access',protectedEnv);
+  expect(response.status).toBe(status);
+  expect(await response.json()).toEqual({error:message});
+  expect(response.headers.getSetCookie()).toHaveLength(0);
+  expect(calls).toHaveLength(2);
+  expect(calls[1].body).toMatchObject({email:user.email,password:credentials.password,gotrue_meta_security:{captcha_token:'synthetic-challenge'}});
+ });
+ it('deletes only after the same confirmed user reauthenticates with a fresh challenge',async()=>{
+  const calls=mockProvider(c=>{
+   if(c.url.endsWith('/auth/v1/user'))return json(user);
+   if(c.url.includes('/auth/v1/token?grant_type=password'))return json(session);
+   if(c.url.endsWith('/auth/v1/admin/users/'+user.id)&&c.method==='GET')return json(user);
+   if(c.url.endsWith('/auth/v1/admin/users/'+user.id)&&c.method==='DELETE')return json({});
+   throw Error('Unexpected privileged action');
+  });
+  const response=await request('account','DELETE',{password:credentials.password,captchaToken:'synthetic-challenge'},'pf_access=test-access',protectedEnv);
+  expect(response.status).toBe(200);expect(calls).toHaveLength(4);
+  expect(calls[3].method).toBe('DELETE');
+  expect(calls[3].headers.get('apikey')).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
+  expect(response.headers.getSetCookie().every(c=>/Max-Age=0/i.test(c))).toBe(true);
+ });
+ it('rejects a mismatched reauthenticated user without deleting anyone',async()=>{
+  const calls=mockProvider(c=>{
+   if(c.url.endsWith('/auth/v1/user'))return json(user);
+   if(c.url.includes('/auth/v1/token?grant_type=password'))return json({...session,user:{...user,id:'00000000-0000-4000-8000-000000000002'}});
+   throw Error('Unexpected privileged action');
+  });
+  const response=await request('account','DELETE',{password:credentials.password,captchaToken:'synthetic-challenge'},'pf_access=test-access',protectedEnv);
+  expect(response.status).toBe(403);expect(calls).toHaveLength(2);
  });
  it('reports configuration presence only and requires the complete reminder pipeline for opt-in',async()=>{
   const queue={sendBatch:vi.fn()} as unknown as Queue<{id:string}>;
