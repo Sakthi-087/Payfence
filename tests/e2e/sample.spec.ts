@@ -77,6 +77,8 @@ test('home screen metadata and all declared icons are available',async({page,req
  await page.goto('/');
  const href=await page.locator('link[rel=manifest]').getAttribute('href');
  expect(href).toBe('/manifest.webmanifest');
+ // Access-protected manifests need same-origin authentication cookies.
+ await expect(page.locator('link[rel=manifest]')).toHaveAttribute('crossorigin','use-credentials');
  const response=await request.get(href!);
  expect(response.ok()).toBe(true);
  const manifest=await response.json();

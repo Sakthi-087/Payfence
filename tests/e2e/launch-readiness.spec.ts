@@ -3,16 +3,19 @@ import {test,expect,type Page} from '@playwright/test';
 // Fully synthetic challenge. No real Turnstile, credentials, provider email
 // or account deletion requests leave the browser in these tests.
 const stub=`
-let serial=0;
+let serial=0,loaded=false;
+const onload=new URL(document.currentScript.src).searchParams.get('onload');
 window.turnstile={
- ready:fn=>fn(),
+ // Real Turnstile rejects ready() on an async script. The stub must too.
+ ready:()=>{throw Error('Cannot use ready() with async script')},
  render:(el,opts)=>{
+  if(!loaded)throw Error('Render called before explicit onload');
   const id=String(++serial);
   el.dataset.mockId=id;el.dataset.mockSize=opts.size;
   for(const [name,fn] of [
     ['Complete test challenge',()=>opts.callback('synthetic-token-'+id)],
     ['Expire test challenge',()=>opts['expired-callback']()],
-    ['Fail test challenge',()=>opts['error-callback']()]
+    ['Fail test challenge',()=>opts['error-callback']('110200')]
   ]){
    const button=document.createElement('button');button.type='button';button.textContent=name;
    button.onclick=fn;el.append(button);
@@ -21,10 +24,19 @@ window.turnstile={
  },
  remove:id=>{const el=document.querySelector('[data-mock-id="'+id+'"]');if(el)el.replaceChildren()}
 };
+const ready=()=>{
+ loaded=true;
+ if(onload&&typeof window[onload]==='function')window[onload]();
+};
+setTimeout(ready,300);
 `;
-async function mocked(page:Page,{signedIn=false,siteKey=true,reminders=false,available=false}={}){
+async function mocked(page:Page,{signedIn=false,siteKey=true,reminders=false,available=false,failFirstScript=false,holdScriptReady=false}={}){
  const calls:{path:string;body:unknown}[]=[];
- await page.route('https://challenges.cloudflare.com/**',r=>r.fulfill({contentType:'application/javascript',body:stub}));
+ let scripts=0;
+ await page.route('https://challenges.cloudflare.com/**',r=>{
+  if(failFirstScript&&++scripts===1)return r.abort('failed');
+  return r.fulfill({contentType:'application/javascript',body:holdScriptReady?stub.replace('setTimeout(ready,300);','window.releaseTestWidget=ready;'):stub});
+ });
  await page.route('**/api/**',async r=>{
   const path=new URL(r.request().url()).pathname;
   if(r.request().method()==='GET'){
@@ -66,7 +78,7 @@ test('challenge expiry, provider failure and retries require a fresh compact wid
  expect(calls).toHaveLength(1);
  expect(calls[0]).toMatchObject({path:'/api/auth/login',body:{captchaToken:'synthetic-token-2'}});
  await page.getByRole('button',{name:'Fail test challenge'}).click();
- await expect(page.getByText('Security check unavailable. Try again.')).toBeVisible();
+ await expect(page.getByText('Security check unavailable. Try again. (code 110200)')).toBeVisible();
  await expect(signIn).toBeDisabled();
  await page.getByRole('button',{name:'Retry security check'}).click();
  await page.getByRole('button',{name:'Complete test challenge'}).click();
@@ -74,6 +86,34 @@ test('challenge expiry, provider failure and retries require a fresh compact wid
  await page.getByRole('button',{name:'Forgot password?'}).click();
  await expect(page.getByRole('button',{name:'Send recovery link'})).toBeDisabled();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+});
+
+test('switching auth forms during asynchronous loading uses one ready script and one widget',async({page})=>{
+ let requests=0;
+ page.on('request',r=>{if(r.url().startsWith('https://challenges.cloudflare.com/'))requests++;});
+ await mocked(page,{holdScriptReady:true});
+ await page.waitForFunction(()=>typeof (window as unknown as Record<string,unknown>).releaseTestWidget==='function');
+ await page.getByRole('button',{name:'Forgot password?'}).click();
+ const send=page.getByRole('button',{name:'Send recovery link'});
+ await expect(send).toBeDisabled();
+ await page.evaluate(()=>(window as unknown as {releaseTestWidget:()=>void}).releaseTestWidget());
+ await expect(page.getByRole('button',{name:'Complete test challenge'})).toHaveCount(1);
+ await expect(page.locator('[data-mock-id]')).toHaveAttribute('data-mock-id','1');
+ await page.getByRole('button',{name:'Complete test challenge'}).click();
+ await expect(send).toBeEnabled();
+ expect(requests).toBe(1);
+});
+
+test('failed challenge script remains fail-closed and retry loads a fresh script',async({page})=>{
+ const calls=await mocked(page,{failFirstScript:true});
+ const signIn=page.getByRole('button',{name:'Sign in',exact:true});
+ await expect(page.getByText('Security check unavailable. Try again. (script loading)')).toBeVisible();
+ await expect(signIn).toBeDisabled();
+ await page.getByRole('button',{name:'Retry security check'}).click();
+ await expect(page.locator('script[data-turnstile]')).toHaveCount(1);
+ await page.getByRole('button',{name:'Complete test challenge'}).click();
+ await expect(signIn).toBeEnabled();
+ expect(calls).toHaveLength(0);
 });
 
 test('account deletion invalidates the challenge on close and on rejected password',async({page})=>{

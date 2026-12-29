@@ -6,14 +6,43 @@ type WidgetOptions={
  callback:(token:string)=>void;
  'expired-callback':()=>void;
  'timeout-callback':()=>void;
- 'error-callback':()=>boolean;
+ 'error-callback':(code:unknown)=>boolean;
+};
+type TurnstileApi={
+ render:(element:HTMLElement,options:WidgetOptions)=>string;
+ remove:(id:string)=>void;
 };
 declare global {
- interface Window{turnstile?:{
-  ready:(callback:()=>void)=>void;
-  render:(element:HTMLElement,options:WidgetOptions)=>string;
-  remove:(id:string)=>void;
- }}
+ interface Window{turnstile?:TurnstileApi;}
+}
+
+let loading:Promise<TurnstileApi>|undefined;
+let loadSequence=0;
+// Share one script across forms. With an async script, use the documented
+// explicit onload callback, NOT turnstile.ready() (which can throw).
+function loadTurnstile():Promise<TurnstileApi>{
+ if(loading)return loading;
+ loading=new Promise<TurnstileApi>((resolve,reject)=>{
+  const callbacks=window as unknown as Record<string,unknown>;
+  const callback='payfenceTurnstileLoaded'+(++loadSequence);
+  const script=document.createElement('script');
+  let settled=false;
+  const finish=(error?:string)=>{
+   if(settled)return;
+   settled=true;clearTimeout(timer);delete callbacks[callback];
+   script.onerror=null;
+   const api=window.turnstile;
+   if(!error&&api&&typeof api.render==='function'&&typeof api.remove==='function')resolve(api);
+   else{script.remove();reject(new Error(error||'initialization'));}
+  };
+  const timer=setTimeout(()=>finish('loading timeout'),15000);
+  callbacks[callback]=()=>finish();
+  script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload='+callback;
+  script.async=true;script.dataset.turnstile='true';
+  script.onerror=()=>finish('script loading');
+  document.head.appendChild(script);
+ }).catch(error=>{loading=undefined;throw error;});
+ return loading;
 }
 
 // A widget belongs to just one form attempt. Never accept a callback from a
@@ -24,44 +53,34 @@ export function Captcha({keyValue,onToken}:{keyValue:string|null;onToken:(token:
  const [attempt,retry]=useState(0),[message,setMessage]=useState('');
  useEffect(()=>{
   if(!keyValue||!target.current)return;
-  let active=true,widgetId:string|undefined,script:HTMLScriptElement|null=null,loadTimer:ReturnType<typeof setTimeout>|undefined;
+  let active=true,widgetId:string|undefined,api:TurnstileApi|undefined;
   const invalidate=(reason:string)=>{if(active){onTokenRef.current('');setMessage(reason);}};
-  const failed=()=>invalidate('Security check unavailable. Try again.');
-  const render=()=>{
-   if(!active||widgetId!==undefined||!window.turnstile||!target.current)return;
-   loadTimer=setTimeout(failed,15000);
-   try{
-    window.turnstile.ready(()=>{
-     if(!active||widgetId!==undefined||!window.turnstile||!target.current)return;
-     clearTimeout(loadTimer);
-     try{
-      widgetId=window.turnstile.render(target.current,{
-       sitekey:keyValue,size:'compact','response-field':false,
-       callback:token=>{if(active){setMessage('');onTokenRef.current(token);}},
-       'expired-callback':()=>invalidate('Security check expired. Try again.'),
-       'timeout-callback':()=>invalidate('Security check timed out. Try again.'),
-       'error-callback':()=>{failed();return true;}
-      });
-     }catch{failed();}
-    });
-   }catch{clearTimeout(loadTimer);failed();}
-  };
-  const loaded=()=>{clearTimeout(loadTimer);if(window.turnstile)render();else failed();};
-  const scriptFailed=()=>{clearTimeout(loadTimer);script?.remove();failed();};
+  const failed=(detail:string)=>invalidate('Security check unavailable. Try again. ('+detail+')');
   onTokenRef.current('');setMessage('');
-  if(window.turnstile)render();
-  else{
-   script=document.querySelector<HTMLScriptElement>('script[data-turnstile]');
-   const fresh=!script;
-   if(!script){script=document.createElement('script');script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';script.async=true;script.dataset.turnstile='true';}
-   script.addEventListener('load',loaded,{once:true});script.addEventListener('error',scriptFailed,{once:true});
-   loadTimer=setTimeout(()=>{if(!window.turnstile)scriptFailed();else loaded();},15000);
-   if(fresh)document.head.appendChild(script);
-  }
+  void loadTurnstile().then(loaded=>{
+   if(!active||!target.current)return;
+   api=loaded;
+   try{
+    widgetId=api.render(target.current,{
+     sitekey:keyValue,size:'compact','response-field':false,
+     callback:token=>{if(active){setMessage('');onTokenRef.current(token);}},
+     'expired-callback':()=>invalidate('Security check expired. Try again.'),
+     'timeout-callback':()=>invalidate('Security check timed out. Try again.'),
+     'error-callback':code=>{
+      const safeCode=typeof code==='string'||typeof code==='number'?String(code):'';
+      failed(/^[0-9]{4,8}$/.test(safeCode)?'code '+safeCode:'widget error');
+      return true;
+     }
+    });
+   }catch{failed('widget initialization');}
+  },error=>{
+   // Only display our own fixed failure categories, never provider details.
+   const detail=error instanceof Error&&['loading timeout','script loading','initialization'].includes(error.message)?error.message:'script loading';
+   failed(detail);
+  });
   return ()=>{
-   active=false;clearTimeout(loadTimer);
-   script?.removeEventListener('load',loaded);script?.removeEventListener('error',scriptFailed);
-   if(widgetId!==undefined)try{window.turnstile?.remove(widgetId);}catch{/* disposed widget */}
+   active=false;
+   if(widgetId!==undefined)try{api?.remove(widgetId);}catch{/* disposed widget */}
   };
  },[keyValue,attempt]);
  if(!keyValue)return null;
