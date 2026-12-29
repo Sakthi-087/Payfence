@@ -77,7 +77,30 @@ After the initial staging setup, use the version-only release command instead of
 npm run release:staging -- --confirm-staging-release https://payfence-staging.YOUR-SUBDOMAIN.workers.dev STAGING_PROJECT_REF CLOUDFLARE_ACCOUNT_ID
 ```
 
-It verifies the existing Access challenge and four required staging secret names, validates the local staging configuration, builds and dry-runs the isolated Worker, uploads a uniquely tagged version and deploys that exact version. It does not run trigger deployment, upload secret values or change DNS, queues, custom domains or Access policy. It rechecks Access and secret names after deployment. The configured Worker URL remains protected; if post-deployment verification fails, inspect its dashboard and disable the URL if Access cannot be confirmed. Repeat the hosted smoke test after each release. Do not rerun the infrastructure bootstrap on this already configured Worker.
+It verifies the existing Access challenge and four required staging secret names (and accepts an optional Turnstile site key), validates the local staging configuration, builds and dry-runs the isolated Worker, uploads a uniquely tagged version and deploys that exact version. It does not run trigger deployment, upload secret values or change DNS, queues, custom domains or Access policy. It rechecks Access and secret names after deployment. The configured Worker URL remains protected; if post-deployment verification fails, inspect its dashboard and disable the URL if Access cannot be confirmed. Repeat the hosted smoke test after each release. Do not rerun the infrastructure bootstrap on this already configured Worker.
+
+### Enable real Turnstile in private staging
+
+Keep Cloudflare Access enabled for all traffic and the database empty. Complete the base hosted smoke test **before** enabling CAPTCHA. Deploy the updated application with `release:staging` first, which now preserves the four required secrets and the optional `TURNSTILE_SITE_KEY` when present. It still refuses unexpected secrets, including Brevo.
+
+1. In [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/), create a free Managed widget named PayFence Staging, Rest of World, allowing only the exact staging workers.dev hostname (no protocol, wildcard or custom production domain). No pre-clearance is needed. Keep this widget separate from production.
+2. Put the widget's **public site key** into the existing Worker with the logged-in Wrangler CLI:
+
+   ```bash
+   npx wrangler secret put TURNSTILE_SITE_KEY --name payfence-staging --config wrangler.staging.jsonc
+   ```
+
+   Paste only the public site key at the CLI prompt. Never place the secret key in the Worker, source, client, chat or logs. Setting the public site key alone does not verify challenge tokens.
+3. For only the dedicated Supabase staging project, open Auth settings > Bot and Abuse Protection > Enable CAPTCHA protection, select Cloudflare Turnstile, enter the widget's **secret key** directly in Supabase, and save. Keep email reminders deferred. The two settings must be configured together before testing. Do not change another Supabase project.
+4. Run the new interactive test:
+
+   ```bash
+   npm run test:turnstile-staging -- --confirm-turnstile-staging https://payfence-staging.YOUR-SUBDOMAIN.workers.dev STAGING_PROJECT_REF
+   ```
+
+   The harness refuses a nonempty project, a public Worker, missing or published dummy site keys, an older build, or configured email delivery. It checks that Supabase specifically rejects missing and invalid CAPTCHA on password login with otherwise valid credentials, and verifies the Worker also rejects them without issuing session cookies. It creates one disposable confirmed account without an email invitation. Choose a one-time test password at the hidden local prompt. Follow the CLI instructions to manually sign in and add one fictional subscription, then delete the account using a fresh real challenge, in your regular browser. No bot-solver or browser automation is used, because Cloudflare documents that [real challenges can reject automated browsers](https://developers.cloudflare.com/turnstile/troubleshooting/testing/). The CLI verifies the persisted fixture and deletion and attempts cleanup of only its own account even on failure. If interrupted, inspect only the specifically identified `payfence-captcha-` synthetic account in the dedicated staging project. Do not run ordinary hosted smoke tests on the CAPTCHA-enabled project; they intentionally rely on the previous deferred-CAPTCHA configuration. Real signup and recovery inbox delivery remain separate launch checks.
+
+If the paired settings need to be reverted for staging only, first disable CAPTCHA in the dedicated staging Supabase project, then remove only the staging Worker's `TURNSTILE_SITE_KEY` using the explicit Worker/config command (`npx wrangler secret delete TURNSTILE_SITE_KEY --name payfence-staging --config wrangler.staging.jsonc`). Verify Access remains enabled. Never apply this rollback to a public production app.
 
 ### Hosted staging browser and API smoke test
 

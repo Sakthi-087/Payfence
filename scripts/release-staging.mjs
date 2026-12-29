@@ -7,7 +7,7 @@ import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseEnv} from 'node:util';
 import {assertPrivateConfig} from './deploy-staging.mjs';
-import {parseTarget,selectSecrets,verifyAccess,permittedExistingSecrets} from './configure-staging.mjs';
+import {parseTarget,selectSecrets,verifyAccess} from './configure-staging.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const configPath='dist/staging/payfence_staging/wrangler.json';
@@ -17,9 +17,10 @@ export function releaseTarget(args){
   return parseTarget(['--confirm-staging',...args.slice(1)]);
 }
 export function requireInstalledSecrets(names){
-  permittedExistingSecrets(names);
   const required=['SUPABASE_URL','SUPABASE_PUBLISHABLE_KEY','SUPABASE_SERVICE_ROLE_KEY','APP_ORIGIN'];
-  if(names.length!==required.length||!required.every(k=>names.some(x=>x.name===k)))throw Error('Expected all four configured staging secrets. Stop and check staging configuration.');
+  const allowed=[...required,'TURNSTILE_SITE_KEY'];
+  if(!Array.isArray(names)||names.some(x=>!allowed.includes(x?.name))||new Set(names.map(x=>x.name)).size!==names.length||!required.every(k=>names.some(x=>x.name===k)))throw Error('Expected all four staging secrets and optionally a Turnstile site key; refusing unexpected credentials (including email).');
+  return names.map(x=>x.name).sort();
 }
 export function versionCommands(tag){
   if(!/^pf-stage-[0-9]+-[a-f0-9]{8}$/.test(tag))throw Error('Invalid unique staging version tag.');
@@ -42,7 +43,7 @@ function wrangler(args,target,capture=false,config=configPath){
 }
 function checkSecrets(target){
   const names=JSON.parse(wrangler(['secret','list','--format','json'],target,true,'wrangler.staging.jsonc'));
-  requireInstalledSecrets(names);
+  return requireInstalledSecrets(names);
 }
 async function main(){
   const target=releaseTarget(process.argv.slice(2));
@@ -50,7 +51,7 @@ async function main(){
   // Validate local staging configuration but never provide these keys to Wrangler.
   selectSecrets(parseEnv(readFileSync(resolve(root,'.dev.vars'),'utf8')),target);
   await verifyAccess(target.origin);
-  checkSecrets(target);
+  const before=checkSecrets(target);
   console.log('PASS Existing protected staging Worker and secret names checked');
   run('node_modules/typescript/bin/tsc',['--noEmit'],target);
   run('node_modules/vite/bin/vite.js',['build','--config','vite.staging.config.ts'],target);
@@ -62,10 +63,10 @@ async function main(){
   await verifyAccess(target.origin);
   wrangler(commands.upload,target);
   wrangler(commands.deploy,target);
-  try{await verifyAccess(target.origin);checkSecrets(target);}
+  try{await verifyAccess(target.origin);const after=checkSecrets(target);if(JSON.stringify(before)!==JSON.stringify(after))throw Error('Secret names changed');}
   catch{throw Error('Version deployed but Access or staging secrets could not be reverified. Check the Worker dashboard; disable its URL if Access cannot be confirmed.');}
-  console.log('PASS New staging version deployed; Access and all four secret names reverified.');
-  console.log('No trigger, route, queue, or secret configuration was changed by this release command. Rerun the hosted smoke test.');
+  console.log('PASS New staging version deployed; Access and the same secret names reverified.');
+  console.log('No trigger, route, queue, or secret configuration was changed by this release command. Run the hosted smoke or Turnstile test matching your staging configuration.');
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{await main();}catch(e){console.error(e?.message||'Staging release failed.');process.exitCode=1;}

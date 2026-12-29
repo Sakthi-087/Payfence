@@ -13,9 +13,11 @@ test('release requires explicit opt-in and an isolated staging target',()=>{
   assert.throws(()=>releaseTarget([args[0],origin,'production',account]));
   assert.throws(()=>releaseTarget([...args,'extra']));
 });
-test('release checks that the four staging secrets already exist and no extras',()=>{
+test('release requires the four staging secrets and permits only the optional Turnstile site key',()=>{
   const names=['SUPABASE_URL','SUPABASE_PUBLISHABLE_KEY','SUPABASE_SERVICE_ROLE_KEY','APP_ORIGIN'].map(name=>({name}));
   assert.doesNotThrow(()=>requireInstalledSecrets(names));
+  assert.doesNotThrow(()=>requireInstalledSecrets([...names,{name:'TURNSTILE_SITE_KEY'}]));
+  assert.throws(()=>requireInstalledSecrets([...names,{name:'TURNSTILE_SECRET_KEY'}]));
   assert.throws(()=>requireInstalledSecrets(names.slice(1)));
   assert.throws(()=>requireInstalledSecrets([...names,{name:'BREVO_API_KEY'}]));
   assert.throws(()=>requireInstalledSecrets([...names.slice(1),names[1]]));
