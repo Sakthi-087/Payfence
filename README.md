@@ -10,7 +10,15 @@ Install Node.js 24 LTS, then:
 npm ci
 npm run dev
 ```
-Open the Vite URL (normally http://localhost:5173). Without credentials, click **Explore sample dashboard**; sample records are fictional and held in memory. No personal data is needed. Run `npm run check` for the typecheck, production build and unit/API tests. Install a browser with `npx playwright install chromium`, then `npm run e2e`.
+Open the Vite URL (normally http://localhost:5173).
+
+### Windows setup troubleshooting
+
+If Workerd reports that `@cloudflare/workerd-windows-64` is missing, check that Node is x64 (`node -p process.arch`). Run `npm ci --include=optional` to install native binaries and approved, pinned postinstall scripts. If the binary is still absent, run `npm install --no-save --include=optional @cloudflare/workerd-windows-64@1.20261217.1` on x64 Windows. This exact version matches the lockfile. Verify with `npm exec -- workerd --version`, then run `npm run dev`. Do not disable npm's global security settings or delete the lockfile.
+
+To preview the UI without Workerd or Supabase, run `npm run dev:sample`. This Vite-only mode exposes no real accounts or payment data and intentionally disables all API routes except the public sample configuration.
+
+ Without credentials, click **Explore sample dashboard**; sample records are fictional and held in memory. No personal data is needed. Run `npm run check` for the typecheck, production build and unit/API tests. Install a browser with `npx playwright install chromium`, then `npm run e2e`.
 
 ## Configure a private staging project
 1. Create a **new** Supabase project; apply `supabase/migrations/202612290001_payfence.sql` via the SQL editor or migrations CLI, and verify the two-account RLS isolation smoke test below. The migration is for a fresh database, not an existing schema.
