@@ -69,6 +69,16 @@ The script expects the exact staging Worker hostname, dedicated project referenc
 
 Sign in through Cloudflare Access on the staging URL and open `/api/config`; expect `configured: true` and `turnstileSiteKey: null`. Test with fictional subscriptions only. In the dedicated Supabase staging Auth URL configuration, set the Site URL to the protected HTTPS stage origin and allow only the exact staging origin and localhost development origin as needed. Configure and verify real email delivery and CAPTCHA later; they are not part of this bootstrap. Do not use customer accounts or real financial data until the production launch checks are complete.
 
+### Release updates to the existing protected staging Worker
+
+After the initial staging setup, use the version-only release command instead of the private bootstrap command:
+
+```bash
+npm run release:staging -- --confirm-staging-release https://payfence-staging.YOUR-SUBDOMAIN.workers.dev STAGING_PROJECT_REF CLOUDFLARE_ACCOUNT_ID
+```
+
+It verifies the existing Access challenge and four required staging secret names, validates the local staging configuration, builds and dry-runs the isolated Worker, uploads a uniquely tagged version and deploys that exact version. It does not run trigger deployment, upload secret values or change DNS, queues, custom domains or Access policy. It rechecks Access and secret names after deployment. The configured Worker URL remains protected; if post-deployment verification fails, inspect its dashboard and disable the URL if Access cannot be confirmed. Repeat the hosted smoke test after each release. Do not rerun the infrastructure bootstrap on this already configured Worker.
+
 ### Hosted staging browser and API smoke test
 
 Run only on the isolated, empty staging project after the Access-protected URL and four staging secrets are configured. This is separate from the local live database `test:staging` harness.
