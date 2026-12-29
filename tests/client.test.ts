@@ -19,3 +19,14 @@ describe('session recovery and single-use authentication',()=>{
   expect(fetcher.mock.calls.map(call=>call[0])).toEqual(['/api/session','/api/auth/refresh','/api/session']);
  });
 });
+
+describe('startup error handling',()=>{
+ it('preserves HTTP status without returning a fake configuration on HTML response',async()=>{
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response('<html>Access login</html>',{status:200,headers:{'Content-Type':'text/html'}})));
+  await expect(service.config()).rejects.toMatchObject({name:'ApiError',status:502,message:'Service unavailable.'});
+ });
+ it('preserves session outage as distinct from an expired cookie',async()=>{
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(json({error:'Service unavailable.'},503)));
+  await expect(service.session()).rejects.toMatchObject({name:'ApiError',status:503});
+ });
+});
