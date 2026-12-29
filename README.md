@@ -43,7 +43,17 @@ This is an integration harness, not a replacement for real inbox confirmation, p
 ## Cloudflare staging build
 Run `npm run check:staging` locally (no account login, cloud resource creation or live deployment). It builds a separate `payfence-staging` Worker with its own queues (`payfence-staging-renewals`, `payfence-staging-renewals-dead`), assets in `dist/staging`, and public workers.dev/preview routes disabled. Production `npm run deploy` still builds the normal production configuration from scratch.
 
-Before publishing a test URL, provision only those staging queues and use only staging database credentials and a verified test email setup. Deploy the isolated Worker with public routes disabled; configure Cloudflare Access for the staging Worker and restrict the allowed testers before enabling its workers.dev route. Test unauthorized requests from a logged-out browser. Do not attach `payfence.in` to staging, turn on public preview URLs, or share production secrets. Set staging APP_ORIGIN and the Supabase staging redirect URLs to the exact protected HTTPS URL once configured. For official setup steps see [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/).
+### Private infrastructure bootstrap (no application secrets)
+
+On the development machine, authenticate Wrangler to the intended Cloudflare account using `npx wrangler login`. Check `npx wrangler whoami`; if multiple accounts are listed, set `CLOUDFLARE_ACCOUNT_ID` to the intended account before running the command. Then run:
+
+```bash
+npm run deploy:staging -- --confirm-private-staging
+```
+
+This builds and verifies the dedicated staging configuration, dry-runs the deployment, checks or creates only the two staging queues, and deploys only the private `payfence-staging` Worker. It removes generated local dotenv copies from the Worker build output but leaves the original `.dev.vars` untouched. It does not upload any application secrets or attach a public hostname. The remote API remains unconfigured until staging credentials are provisioned. This command is intended for the initial isolated bootstrap (or a retry of that same bootstrap), not for an existing configured or production Worker. Do not use it against an unrelated account or Worker. Review any unexpected account or resource prompts before continuing. No paid plan or resource upgrade is required for the intended free-tier test; do not accept an upgrade prompt. Run `npm run test:deploy-staging` to check the deployment guards without network access.
+
+Before publishing a test URL, use only staging database credentials and a verified test email setup. Deploy the isolated Worker with public routes disabled; configure Cloudflare Access for the staging Worker and restrict the allowed testers before enabling its workers.dev route. Test unauthorized requests from a logged-out browser. Do not attach `payfence.in` to staging, turn on public preview URLs, or share production secrets. Set staging APP_ORIGIN and the Supabase staging redirect URLs to the exact protected HTTPS URL once configured. For official setup steps see [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/).
 
 ## Deployment checklist
 - Create separate Worker environments/projects or use separate accounts for staging and production. Use a distinct queue namespace for each; the supplied config names the production queues.
