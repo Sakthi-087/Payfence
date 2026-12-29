@@ -83,7 +83,7 @@ test('startup outage offers retry, and a genuine signed-out session shows login'
  await expect(page.getByRole('heading',{name:'Welcome back'})).toBeVisible();
 });
 
-test('sign-in does not load dashboard or chart code until requested',async({page})=>{
+test('sign-in does not load the dashboard or its spending chart until requested',async({page})=>{
  const workspace:string[]=[],charts:string[]=[];
  page.on('request',r=>{
   const path=new URL(r.url()).pathname;
@@ -96,5 +96,5 @@ test('sign-in does not load dashboard or chart code until requested',async({page
  await page.getByRole('button',{name:'Explore sample dashboard'}).click();
  await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
  await expect.poll(()=>workspace.length).toBeGreaterThan(0);
- await expect.poll(()=>charts.length).toBeGreaterThan(0);
+ await expect(page.getByRole('list',{name:'Estimated monthly spending by category'})).toBeVisible();
 });
