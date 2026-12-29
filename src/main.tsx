@@ -1,11 +1,12 @@
 import React,{useEffect,useState,lazy,Suspense} from 'react';
 import {createRoot} from 'react-dom/client';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
-import {CalendarClock,ArrowRight,LockKeyhole} from 'lucide-react';
+import {CalendarClock,ArrowRight,LockKeyhole,Eye,EyeOff,Wallet,CheckCircle2} from 'lucide-react';
 import {Button} from './components/ui/button';
 import {Captcha} from './components/Captcha';
 import {InstallProvider} from './components/InstallApp';
 import {brand} from './components/Brand';
+import {PolicyLinks} from './components/PolicyLinks';
 import {api,service,ApiError,type Config} from './client';
 import './style.css';
 const qc=new QueryClient({defaultOptions:{queries:{retry:false,refetchOnWindowFocus:false}}});
@@ -20,10 +21,63 @@ class DashboardBoundary extends React.Component<{children:React.ReactNode},{fail
  }
 }
 function Auth({config,onDone,onDemo,recovery}:{config:Config;onDone:(email:string)=>void;onDemo:()=>void;recovery:boolean}){
- const[mode,setMode]=useState<'login'|'signup'|'forgot'|'recovery'>(recovery?'recovery':'login');const[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[captcha,setCaptcha]=useState(''),[captchaNonce,setCaptchaNonce]=useState(0);
- const switchMode=(m:typeof mode)=>{setMode(m);setMessage('');setError('');setCaptcha('');setCaptchaNonce(n=>n+1);};
- async function submit(e:React.FormEvent<HTMLFormElement>){e.preventDefault();if(busy||!config.configured||config.turnstileSiteKey&&mode!=='recovery'&&!captcha)return;setBusy(true);setError('');setMessage('');const x=Object.fromEntries(new FormData(e.currentTarget));try{if(mode==='recovery'){await api('auth/password','POST',{password:x.password});const ses=await service.session();onDone(ses.email);}else{const out=await api<{email?:string;message?:string}>('auth/'+mode,'POST',{...x,captchaToken:captcha||undefined});if(out.email)onDone(out.email);else setMessage(out.message||'Check your email.');}}catch(e){setError((e as Error).message);}finally{setBusy(false);setCaptcha('');setCaptchaNonce(n=>n+1);}}
- return <div className="auth-layout"><section className="auth-hero text-white">{brand}<div className="hero-inner"><div className="hero-kicker"><span className="w-2 h-2 rounded-full bg-lime-300"/> YOUR RENEWAL RADAR</div><h1>Stop losing track of <span>what you pay.</span></h1><p>Find recurring expenses, review upcoming renewals and make deliberate decisions before your next bill.</p><div className="hero-card"><div className="flex items-center justify-between text-xs text-emerald-100"><span>Example renewal overview</span><CalendarClock size={18}/></div><div className="text-4xl font-extrabold my-4">₹2,716</div><div className="hero-row"><span>Creative software</span><b>₹1,299</b></div><div className="hero-row"><span>Cloud storage</span><b>₹199</b></div><div className="hero-row"><span>Internet service</span><b>₹799</b></div></div></div><div className="flex items-center gap-2 text-emerald-100 text-sm"><LockKeyhole size={15}/> No bank login or card details required.</div></section><section className="auth-panel"><div className="max-w-md w-full"><h2 className="text-3xl font-bold tracking-tight">{mode==='login'?'Welcome back':mode==='signup'?'Create your account':mode==='forgot'?'Recover your account':'Choose a new password'}</h2><p className="muted mt-2">{mode==='forgot'?'We’ll send a secure recovery link.':'Your recurring expenses, organized.'}</p>{!config.configured&&<div className="notice mt-5">Account services are not configured in this environment. Explore the sample dashboard without supplying personal information.</div>}<form onSubmit={submit} className="space-y-4 mt-6">{mode!=='recovery'&&<label className="field">Email<input name="email" type="email" autoComplete="email" required placeholder="you@example.com"/></label>}{mode!=='forgot'&&<label className="field">Password<input name="password" type="password" minLength={12} maxLength={128} autoComplete={mode==='login'?'current-password':'new-password'} required placeholder="At least 12 characters"/></label>}{mode!=='recovery'&&<Captcha key={captchaNonce} keyValue={config.turnstileSiteKey} onToken={setCaptcha}/>}<Button disabled={busy||!config.configured||!!config.turnstileSiteKey&&mode!=='recovery'&&!captcha} className="w-full">{busy?'Please wait…':mode==='login'?'Sign in':mode==='signup'?'Create account':mode==='forgot'?'Send recovery link':'Update password'}</Button>{error&&<p role="alert" className="error">{error}</p>}{message&&<p role="status" className="notice">{message}</p>}</form><div className="flex flex-wrap gap-2 mt-4">{mode==='login'?<><Button variant="ghost" size="sm" onClick={()=>switchMode('signup')}>Create an account</Button><Button variant="ghost" size="sm" onClick={()=>switchMode('forgot')}>Forgot password?</Button></>:<Button variant="ghost" size="sm" onClick={()=>switchMode('login')}>Back to sign in</Button>}</div><div className="border-t border-slate-200 my-7"/><Button variant="outline" className="w-full" onClick={onDemo}>Explore sample dashboard <ArrowRight size={16}/></Button><p className="muted text-xs mt-4">Sample mode uses fictional data and is never connected to your account.</p></div></section></div>;
+ const[mode,setMode]=useState<'login'|'signup'|'forgot'|'recovery'>(recovery?'recovery':'login');
+ const[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[captcha,setCaptcha]=useState(''),[captchaNonce,setCaptchaNonce]=useState(0),[showPassword,setShowPassword]=useState(false),[invalidLink,setInvalidLink]=useState(new URLSearchParams(location.search).get('auth')==='invalid');
+ const switchMode=(m:typeof mode)=>{setMode(m);setMessage('');setError('');setCaptcha('');setShowPassword(false);setInvalidLink(false);setCaptchaNonce(n=>n+1);};
+ async function submit(e:React.FormEvent<HTMLFormElement>){
+  e.preventDefault();if(busy||!config.configured||config.turnstileSiteKey&&mode!=='recovery'&&!captcha)return;
+  setBusy(true);setError('');setMessage('');setInvalidLink(false);
+  const x=Object.fromEntries(new FormData(e.currentTarget));
+  try{
+   if(mode==='recovery'){await api('auth/password','POST',{password:x.password});const ses=await service.session();onDone(ses.email);}
+   else{const out=await api<{email?:string;message?:string}>('auth/'+mode,'POST',{...x,captchaToken:captcha||undefined});if(out.email)onDone(out.email);else setMessage(out.message||'Check your email.');}
+  }catch(e){setError((e as Error).message);}finally{setBusy(false);setCaptcha('');setCaptchaNonce(n=>n+1);}
+ }
+ return <main className="auth-layout">
+  <section className="auth-hero text-white" aria-labelledby="product-intro">
+   {brand}
+   <div className="hero-inner">
+    <h1 id="product-intro">Know what you pay.<br/><span>Know what’s next.</span></h1>
+    <p>Track subscriptions, understand recurring costs and review renewals before the next bill.</p>
+    <div className="hero-card" aria-label="Fictional example of the PayFence dashboard">
+     <div className="hero-preview-top"><span>Estimated monthly spend</span><Wallet size={20} aria-hidden="true"/></div>
+     <div className="hero-total">₹2,716 <small>/ month</small></div>
+     <div className="hero-preview-divider"><span><CalendarClock size={17} aria-hidden="true"/> Due in 7 days</span><b>₹1,498</b></div>
+     <div className="hero-row"><div><b>Creative software</b><span>In 2 days</span></div><b>₹1,299</b></div>
+     <div className="hero-row"><div><b>Cloud storage</b><span>In 6 days</span></div><b>₹199</b></div>
+     <div className="hero-example">Fictional example · INR</div>
+    </div>
+    <div className="hero-benefits">
+     <span><CheckCircle2 size={18} aria-hidden="true"/> Manual and CSV tracking</span>
+     <span><CheckCircle2 size={18} aria-hidden="true"/> Upcoming renewal review</span>
+    </div>
+   </div>
+   <div className="hero-security"><LockKeyhole size={16} aria-hidden="true"/> No bank login or card details required.</div>
+  </section>
+  <section className="auth-panel" aria-labelledby="auth-heading">
+   <div className="auth-form-shell">
+    <h2 id="auth-heading">{mode==='login'?'Welcome back':mode==='signup'?'Create your account':mode==='forgot'?'Recover your account':'Choose a new password'}</h2>
+    <p className="muted mt-2">{mode==='forgot'?'We’ll send a secure recovery link if the account exists.':mode==='signup'?'Get started with a verified email and a secure password.':mode==='recovery'?'Enter a new password for your PayFence account.':'Sign in to your renewal tracker.'}</p>
+    {!config.configured&&<div className="notice mt-4">Account services are not configured here. Explore the fictional sample below without entering personal information.</div>}
+    {invalidLink&&<div className="error mt-4" role="alert">This email link is invalid or expired. Return to sign in or request a new recovery link.</div>}
+    <form onSubmit={submit} className="space-y-4 mt-5" aria-labelledby="auth-heading">
+     {mode!=='recovery'&&<label className="field">Email<input name="email" type="email" autoComplete="email" required placeholder="you@example.com"/></label>}
+     {mode!=='forgot'&&<div className="field"><label htmlFor="auth-password">Password</label><div className="password-field"><input id="auth-password" name="password" type={showPassword?'text':'password'} minLength={12} maxLength={128} autoComplete={mode==='login'?'current-password':'new-password'} required placeholder={mode==='login'?'Enter your password':'At least 12 characters'}/><button type="button" className="password-toggle" aria-label={showPassword?'Hide password':'Show password'} aria-pressed={showPassword} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff size={19} aria-hidden="true"/>:<Eye size={19} aria-hidden="true"/>}</button></div></div>}
+     {mode==='signup'&&<p className="muted text-xs">You’ll need to confirm your email before signing in.</p>}
+     {mode!=='recovery'&&<Captcha key={captchaNonce} keyValue={config.turnstileSiteKey} onToken={setCaptcha}/>}
+     <Button disabled={busy||!config.configured||!!config.turnstileSiteKey&&mode!=='recovery'&&!captcha} className="w-full auth-submit">{busy?'Please wait…':mode==='login'?'Sign in':mode==='signup'?'Create account':mode==='forgot'?'Send recovery link':'Update password'}</Button>
+     {error&&<p role="alert" className="error">{error}</p>}
+     {message&&<p role="status" className="notice">{message}</p>}
+    </form>
+    <div className="auth-switch">{mode==='login'?<><Button variant="ghost" size="sm" disabled={busy} onClick={()=>switchMode('signup')}>Create an account</Button><Button variant="ghost" size="sm" disabled={busy} onClick={()=>switchMode('forgot')}>Forgot password?</Button></>:<Button variant="ghost" size="sm" disabled={busy} onClick={()=>switchMode('login')}>Back to sign in</Button>}</div>
+    <div className="auth-demo">
+     <div><h3>Take a quick look</h3><p>Try the tracker with fictional subscriptions. No account needed.</p></div>
+     <Button variant="outline" className="w-full" disabled={busy} onClick={onDemo}>Explore sample dashboard <ArrowRight size={16} aria-hidden="true"/></Button>
+    </div>
+    <PolicyLinks/>
+   </div>
+  </section>
+ </main>;
 }
 
 function App(){

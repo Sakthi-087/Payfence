@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#153e30">
+<title>PayFence — Draft privacy notice</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/legal.css">
+</head><body>
+<header class="legal-header"><div><a href="/" class="brand"><img src="/icon-192.png" alt="">PayFence</a><a href="/">Back to PayFence</a></div></header>
+<main class="legal-main">
+<h1>Privacy notice</h1>
+<p class="legal-meta">Pre-launch draft · Prepared 29 December 2026</p>
+<div class="draft"><strong>Not yet effective</strong>This is a draft for the private testing environment. The operator identity, privacy contact, retention schedule and applicable legal requirements must be confirmed before public launch. Use fictional subscription records during testing.</div>
+<h2>What PayFence is</h2>
+<p>PayFence helps you record recurring expenses, estimate monthly spending and review upcoming subscription renewals. It does not connect to your bank account, initiate or stop payments, or require card numbers, PINs or bank login details.</p>
+<h2>Information processed and why</h2>
+<ul>
+<li><strong>Account and authentication:</strong> email address, account identifier, password at sign-in or registration, email-confirmation and recovery information, and session tokens. These allow authentication and account recovery. The authentication provider manages passwords; PayFence does not maintain a separate password database.</li>
+<li><strong>Subscription records:</strong> service name, amount, currency, billing cycle, category, expected renewal date, tracker status, review flag and any notes you choose to add. These are used to display, calculate and organize your recurring expenses.</li>
+<li><strong>Preferences and reminders:</strong> email reminder consent, lead time, scheduled renewal records and delivery status. If you opt in and delivery is enabled, reminders use your email address and relevant subscription details such as name, date, amount and currency.</li>
+<li><strong>Technical and security information:</strong> browser and network signals, session cookies, CAPTCHA results and operational information may be processed by the infrastructure and security providers to serve the app, prevent abuse, and troubleshoot failures.</li>
+</ul>
+<h2>CSV imports and sample mode</h2>
+<p>Subscription CSV files and candidate transactions are processed in your browser. Only subscriptions you choose to confirm are sent to the account service; the original file is not uploaded by this import flow. Do not include bank or card numbers, credentials, or anyone else's personal information in files or notes.</p>
+<p>Sample mode uses fictional subscription records that are held in memory for the session. It does not create an account or enable email delivery.</p>
+<h2>Service providers</h2>
+<p>The current architecture uses Cloudflare for hosting, network security and Turnstile challenges; Supabase for account authentication and PostgreSQL records; and Brevo for email delivery when configured. Cloudflare Access also protects private staging. These providers process information needed for their functions and may retain operational information according to their own settings and policies. Before public launch, the operator must confirm the actual providers, locations of processing, contracts and retention settings.</p>
+<p>No advertising trackers, sale of user records or bank-data integrations are implemented in this build. This statement does not mean infrastructure services collect no technical information.</p>
+<h2>Cookies and local storage</h2>
+<p>PayFence uses session cookies for sign-in and refresh. Cloudflare security and Access may use their own cookies. The app does not store financial records for offline access and does not use a service worker to cache account data. Signing out clears the PayFence session cookies.</p>
+<h2>Managing your data and choices</h2>
+<ul>
+<li>Edit or remove your subscription records from Subscriptions.</li>
+<li>Export your loaded subscription records as CSV from Settings.</li>
+<li>Enable or disable renewal email reminders in Settings. New reminders are opt-in and cannot be enabled when delivery is unavailable.</li>
+<li>Use Settings → Delete account, then confirm your password and security challenge when required. This deletes the account and related records in the active application database.</li>
+</ul>
+<p>Deleting an account or turning reminders off may not recall an email that has already been processed by the delivery provider. These controls do not cancel subscriptions at external merchants.</p>
+<h2>Retention, security and your privacy requests</h2>
+<p>Account and subscription information is used while the account exists, until you remove records or delete the account. Provider logs, backup copies and legally required records may have different retention periods. Their final retention and deletion procedures must be established before launch. PayFence uses access controls and authenticated sessions, but no internet service can guarantee absolute security.</p>
+<p>The production notice will identify the operator and provide a verified contact for privacy requests, correction, withdrawal of consent, deletion, grievances and other applicable rights. That contact is not yet available; private testers should raise issues through the established project channel. No public registration is being invited by this draft.</p>
+<nav class="legal-footer" aria-label="Related pages"><a href="/">PayFence</a><a href="/terms.html">Draft terms</a></nav>
+</main></body></html>
