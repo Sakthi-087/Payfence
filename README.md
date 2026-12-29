@@ -69,6 +69,18 @@ The script expects the exact staging Worker hostname, dedicated project referenc
 
 Sign in through Cloudflare Access on the staging URL and open `/api/config`; expect `configured: true` and `turnstileSiteKey: null`. Test with fictional subscriptions only. In the dedicated Supabase staging Auth URL configuration, set the Site URL to the protected HTTPS stage origin and allow only the exact staging origin and localhost development origin as needed. Configure and verify real email delivery and CAPTCHA later; they are not part of this bootstrap. Do not use customer accounts or real financial data until the production launch checks are complete.
 
+### Hosted staging browser and API smoke test
+
+Run only on the isolated, empty staging project after the Access-protected URL and four staging secrets are configured. This is separate from the local live database `test:staging` harness.
+
+```bash
+npm run test:hosted-staging -- --confirm-hosted-staging https://payfence-staging.YOUR-SUBDOMAIN.workers.dev STAGING_PROJECT_REF
+```
+
+On Windows the script opens Microsoft Edge using a temporary browser context; sign in to Cloudflare Access manually when prompted. It waits up to four minutes for the PayFence page. On other operating systems install Playwright Chromium if necessary; an existing compatible browser can be selected with `PAYFENCE_CHROMIUM_PATH`. Only the four local staging values are used, and no credentials, tokens, browser storage state or screenshots are exported. The browser session is closed on completion.
+
+The test refuses a public URL or a nonempty database/Auth project. It checks the deployed API, confirms two disposable users through admin-generated token links without any email, tests secure cookies, mobile UI CRUD and viewport behavior, cross-account reads/updates/deletes, preferences isolation, real password sign-in, renewal review, synthetic CSV import, recovery and account removal. It attempts to clean up only users created during that run and verifies the project returns to empty. Never use this with production or customer data; if interrupted, review only synthetic users with the `payfence-hosted-` prefix in the dedicated staging project before retrying. It does not test real inbox deliverability, Turnstile, physical mobile hardware or Brevo queue deliveries.
+
 ## Deployment checklist
 - Create separate Worker environments/projects or use separate accounts for staging and production. Use a distinct queue namespace for each; the supplied config names the production queues.
 - Create Cloudflare Queues `payfence-renewals` and `payfence-renewals-dead` with `npx wrangler queues create <name>` after choosing the account. The cron runs every 15 minutes. Create a dead-letter queue review/alert before launch.

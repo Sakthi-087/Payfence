@@ -1,0 +1,215 @@
+// Manual opt-in, dedicated EMPTY staging only. Cloudflare sign-in is manual;
+// the test uses disposable Supabase accounts and synthetic subscriptions.
+// No emails sent, no Access tokens exported, no credentials printed.
+import {randomBytes,randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {resolve} from 'node:path';
+import {parseEnv} from 'node:util';
+import {createClient} from '@supabase/supabase-js';
+import {chromium,expect as baseExpect} from '@playwright/test';
+import {selectSecrets,verifyAccess} from './configure-staging.mjs';
+
+const expect=baseExpect.configure({timeout:30000});
+export function hostedTarget(args){
+  const [opt,origin,ref,...rest]=args;
+  if(opt!=='--confirm-hosted-staging'||rest.length||!/^https:\/\/payfence-staging\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/.test(origin||'')||!/^[a-z0-9]{20}$/.test(ref||''))throw Error('Usage: npm run test:hosted-staging -- --confirm-hosted-staging https://payfence-staging.YOUR-SUBDOMAIN.workers.dev STAGING_PROJECT_REF');
+  return {origin,ref};
+}
+const verify=(ok,label)=>{if(!ok)throw Error('CHECK: '+label);console.log('PASS '+label);};
+const secretPassword=()=>'Pf!'+randomBytes(24).toString('base64url');
+const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
+export async function assertEmptyProject(admin){
+  const tables=await Promise.all(['subscriptions','preferences','reminder_outbox'].map(t=>admin.from(t).select('*',{count:'exact',head:true})));
+  const users=await admin.auth.admin.listUsers({page:1,perPage:1});
+  if(!tables.every(t=>!t.error&&t.count===0)||users.error||users.data?.users?.length!==0)throw Error('CHECK: Dedicated staging project must be empty; no fixtures created.');
+}
+async function main(){
+  const target=hostedTarget(process.argv.slice(2));
+  const local=parseEnv(readFileSync(new URL('../.dev.vars',import.meta.url),'utf8'));
+  const env=selectSecrets(local,target);
+  await verifyAccess(target.origin);
+  console.log('PASS Anonymous page and API are protected by Cloudflare Access');
+  const admin=createClient(env.SUPABASE_URL,env.SUPABASE_SERVICE_ROLE_KEY,options);
+  const ids=[];
+  const marker=randomUUID().replaceAll('-','');
+  const accounts=['a','b'].map(label=>({email:'payfence-hosted-'+label+'-'+marker+'@example.com',password:secretPassword()}));
+  const entry={name:'Hosted test '+marker.slice(0,8),amount:199,currency:'INR',cycle:'monthly',category:'Software',nextDate:'2099-01-15',status:'active',review:true,notes:'Synthetic hosted fixture'};
+  let browser,phase='initialization',fixturesStarted=false;
+  try{
+    await assertEmptyProject(admin);
+    console.log('PASS Dedicated staging database and Auth are empty');
+    phase='opening a temporary test browser';
+    // On Windows, use the installed Edge browser without downloading binaries.
+    // No persistent user profile, screenshots, traces or cookie export.
+    const executable=process.env.PAYFENCE_CHROMIUM_PATH;
+    browser=await chromium.launch({headless:false,...(executable?{executablePath:executable}:process.platform==='win32'?{channel:'msedge'}:{})});
+    const context=await browser.newContext({viewport:{width:1280,height:900},acceptDownloads:false});
+    const page=await context.newPage();
+    page.setDefaultTimeout(30000);
+    const api=(path,method='GET',body)=>context.request.fetch(target.origin+'/api/'+path,{method,headers:{Origin:target.origin},...(body!==undefined?{data:body}:{}),maxRedirects:0,timeout:30000});
+    const status=async(path,method,body,code,label)=>{
+      const response=await api(path,method,body);verify(response.status()===code,label+' (HTTP '+code+')');return response;
+    };
+    const session=async(email)=>{
+      const response=await status('session','GET',undefined,200,'PayFence session works through Access');
+      verify((await response.json()).email===email,'Session is the expected disposable account');
+      verify(response.headers()['cache-control']==='no-store','Session response cannot be cached');
+    };
+    const logout=async()=>{
+      await status('auth/logout','POST',undefined,200,'PayFence logout');
+      await status('session','GET',undefined,401,'Signed-out PayFence session denied');
+    };
+    const confirmAccount=async(account)=>{
+      fixturesStarted=true;
+      const result=await admin.auth.admin.generateLink({type:'signup',email:account.email,password:account.password});
+      if(result.data?.user?.id)ids.push(result.data.user.id);
+      verify(!result.error&&!!result.data?.properties?.hashed_token,'Created a synthetic signup link without sending email');
+      const response=await status('auth/confirm?'+new URLSearchParams({type:'email',token_hash:result.data.properties.hashed_token}),'GET',undefined,302,'Hosted account confirmation');
+      verify(response.headers().location===target.origin+'/','Confirmation redirects to protected staging');
+      const cookies=response.headersArray().filter(x=>x.name.toLowerCase()==='set-cookie').map(x=>x.value);
+      verify(cookies.length>=2&&cookies.every(x=>/HttpOnly/i.test(x)&&/Secure/i.test(x)&&/SameSite=Lax/i.test(x)&&/Path=\/api/i.test(x)),'Real HTTPS session cookies are secure');
+      await session(account.email);
+    };
+    const openDashboard=async()=>{
+      await page.goto(target.origin+'/',{waitUntil:'domcontentloaded'});
+      await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+    };
+    const nav=async(name)=>{await page.getByRole('button',{name,exact:true}).click();await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();};
+    phase='Cloudflare Access authentication';
+    console.log('Sign in to Cloudflare Access in the temporary browser when prompted. The test will continue automatically (up to 4 minutes).');
+    await page.goto(target.origin+'/',{waitUntil:'domcontentloaded',timeout:60000});
+    await page.getByRole('button',{name:'Explore sample dashboard'}).waitFor({state:'visible',timeout:240000});
+    const cfg=await status('config','GET',undefined,200,'Authenticated deployed API configuration');
+    const config=await cfg.json();
+    verify(config.configured===true&&!config.turnstileSiteKey,'Deployed PayFence connected; Turnstile intentionally deferred');
+    await status('session','GET',undefined,401,'Access alone does not authenticate PayFence');
+    await assertEmptyProject(admin); // recheck after waiting for manual sign-in
+    let pageErrors=0;
+    page.on('pageerror',()=>pageErrors++);
+    phase='confirming account A and creating a mobile subscription';
+    await confirmAccount(accounts[0]);
+    await page.setViewportSize({width:390,height:844});
+    await openDashboard();
+    await page.getByRole('button',{name:'Add subscription'}).click();
+    await page.getByLabel('Name',{exact:true}).fill(entry.name);
+    await page.getByLabel('Amount',{exact:true}).fill(String(entry.amount));
+    await page.getByLabel('Renewal date',{exact:true}).fill(entry.nextDate);
+    await page.getByLabel('Flag for review').check();
+    await page.getByRole('button',{name:'Save subscription'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await nav('Subscriptions');
+    await expect(page.getByText(entry.name,{exact:true})).toBeVisible();
+    const listA=await (await status('subscriptions','GET',undefined,200,'Hosted account A list')).json();
+    const item=listA.items.find(x=>x.name===entry.name);
+    verify(listA.items.length===1&&!!item?.id&&Number(item.amount)===199,'Mobile UI created a persisted subscription');
+    phase='responsive layout checks';
+    for(const width of [320,390,768,1280]){
+      await page.setViewportSize({width,height:844});
+      for(const name of ['Overview','Subscriptions','Renewal review','Settings']){
+        await nav(name);
+        if(!await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))throw Error('CHECK: Horizontal overflow in '+name+' at '+width+'px');
+        if(width<=760){
+          await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
+          verify(await page.getByRole('navigation',{name:'Main navigation'}).evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1;}),'Mobile navigation remains reachable: '+name+' at '+width+'px');
+        }
+      }
+      console.log('PASS All four screens fit '+width+'px viewport');
+    }
+    await status('preferences','PUT',{emailReminders:false,leadDays:7},200,'Account A stores non-email preferences');
+    await logout();
+    phase='confirming account B and testing hosted account isolation';
+    await confirmAccount(accounts[1]);
+    const listB=await (await status('subscriptions','GET',undefined,200,'Hosted account B list')).json();
+    verify(listB.items.length===0,'Account B cannot see account A subscription');
+    await status('subscriptions/'+item.id,'PUT',{...entry,amount:1},404,'Account B cannot modify account A subscription');
+    await status('subscriptions/'+item.id,'DELETE',undefined,404,'Account B cannot delete account A subscription');
+    const prefs=await (await status('preferences','GET',undefined,200,'Account B preferences')).json();
+    verify(!prefs.emailReminders&&prefs.leadDays===3,'Account B preferences are isolated');
+    await logout();
+    phase='real password login, persistence, edit and review';
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(target.origin+'/',{waitUntil:'domcontentloaded'});
+    await expect(page.getByRole('heading',{name:'Welcome back'})).toBeVisible();
+    await page.getByLabel('Email',{exact:true}).fill(accounts[0].email);
+    await page.getByLabel('Password',{exact:true}).fill(accounts[0].password);
+    await page.getByRole('button',{name:'Sign in',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+    await session(accounts[0].email);
+    await nav('Subscriptions');
+    await expect(page.getByText(entry.name,{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Edit '+entry.name}).click();
+    await page.getByLabel('Amount',{exact:true}).fill('299');
+    await page.getByRole('button',{name:'Save subscription'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await nav('Renewal review');
+    await expect(page.getByText(entry.name,{exact:true})).toBeVisible();
+    page.once('dialog',d=>d.accept());
+    await page.getByRole('button',{name:'Confirm renewal'}).click();
+    await expect(page.getByText(entry.name,{exact:true})).toHaveCount(0);
+    const updated=(await (await status('subscriptions','GET',undefined,200,'Hosted updated list')).json()).items[0];
+    verify(updated.id===item.id&&Number(updated.amount)===299&&!updated.review&&updated.nextDate==='2099-02-15','Password login, edit, persistence and renewal review work');
+    phase='mobile CSV import and duplicate protection';
+    await page.getByRole('button',{name:'Import',exact:true}).click();
+    const csv='name,amount,currency,cycle,category,nextDate,status,review,notes\nSynthetic hosted CSV,399,INR,monthly,Other,2099-03-15,active,false,';
+    await page.getByLabel('CSV file').setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
+    await expect(page.getByText('Review 1 candidates')).toBeVisible();
+    await page.getByRole('button',{name:'Import 1 subscriptions'}).click();
+    await nav('Subscriptions');
+    await expect(page.getByText('Synthetic hosted CSV',{exact:true})).toBeVisible();
+    const imported=(await (await status('subscriptions','GET',undefined,200,'Hosted imported list')).json()).items;
+    verify(imported.length===2,'Mobile CSV import persisted a synthetic subscription');
+    const {id:unused,...duplicate}=imported.find(x=>x.name==='Synthetic hosted CSV');
+    const dup=await (await status('import','POST',{items:[duplicate]},200,'Duplicate import')).json();
+    verify(dup.count===0,'Duplicate import does not create a second row');
+    await page.getByRole('button',{name:'Edit '+entry.name}).click();
+    page.once('dialog',d=>d.accept());
+    await page.getByRole('button',{name:'Delete',exact:true}).click();
+    await expect(page.getByText(entry.name,{exact:true})).toHaveCount(0);
+    phase='hosted recovery and account deletion';
+    await logout();
+    const recovery=await admin.auth.admin.generateLink({type:'recovery',email:accounts[0].email});
+    verify(!recovery.error&&!!recovery.data?.properties?.hashed_token,'Generated recovery link without email');
+    const confirmed=await status('auth/confirm?'+new URLSearchParams({type:'recovery',token_hash:recovery.data.properties.hashed_token}),'GET',undefined,302,'Hosted recovery confirmation');
+    verify(confirmed.headers().location===target.origin+'/?auth=recovery','Recovery redirects to correct staging page');
+    await page.goto(target.origin+'/?auth=recovery',{waitUntil:'domcontentloaded'});
+    await expect(page.getByRole('heading',{name:'Choose a new password'})).toBeVisible();
+    const newPassword=secretPassword();
+    await page.getByLabel('Password',{exact:true}).fill(newPassword);
+    await page.getByRole('button',{name:'Update password'}).click();
+    await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+    await session(accounts[0].email);
+    await nav('Settings');
+    await page.getByRole('button',{name:'Delete account',exact:true}).click();
+    await page.getByLabel('Current password',{exact:true}).fill(newPassword);
+    await page.getByRole('button',{name:'Permanently delete',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Welcome back'})).toBeVisible();
+    await status('session','GET',undefined,401,'Deleted account session no longer works');
+    verify(pageErrors===0,'No uncaught application JavaScript errors during hosted tests');
+    console.log('Hosted browser/API tests passed. No emails sent.');
+  }catch(e){
+    // Playwright/provider diagnostics can contain one-time token URLs or other
+    // sensitive data; only print our own safe test label.
+    console.error(e?.message?.startsWith('CHECK:')?e.message:'Hosted check failed at '+phase+'. Details hidden to protect credentials and one-time links.');
+    process.exitCode=1;
+  }finally{
+    if(browser)await browser.close().catch(()=>{});
+    for(const id of ids){
+      try{
+        const removed=await admin.auth.admin.deleteUser(id);
+        if(removed.error&&removed.error.status!==404)throw Error();
+        const tables=await Promise.all(['subscriptions','preferences','reminder_outbox'].map(t=>admin.from(t).select('*',{count:'exact',head:true}).eq('user_id',id)));
+        if(!tables.every(t=>!t.error&&t.count===0))throw Error();
+        console.log('PASS Disposable account and dependent rows removed');
+      }catch{console.error('Cleanup needs attention: inspect only this run’s payfence-hosted-* synthetic accounts in the dedicated staging project.');process.exitCode=1;}
+    }
+    // Do not assert emptiness or suggest cleanup if we aborted on a nonempty project.
+    if(fixturesStarted){
+      try{await assertEmptyProject(admin);console.log('PASS Staging database and Auth returned to empty');}
+      catch{console.error('Staging did not return to empty. Review synthetic fixtures before retrying.');process.exitCode=1;}
+    }
+  }
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  try{await main();}catch(e){console.error(e?.message?.startsWith('Usage:')||e?.message?.startsWith('Access challenge')||e?.message?.startsWith('Could not verify staging')?e.message:'Hosted test initialization failed. Check .dev.vars, staging URL and project reference. No fixtures created.');process.exitCode=1;}
+}
