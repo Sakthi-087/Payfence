@@ -44,6 +44,41 @@ export async function verifyCliAccess(origin,token,fetcher=fetch){
   const cfg=await r.json().catch(()=>null);
   if(cfg?.configured!==true||cfg.turnstileSiteKey)throw Error('CHECK: Expected connected staging with Turnstile intentionally deferred.');
 }
+// Only static asset names and numeric layout measurements are reported.
+// Never serialize page HTML, text, inputs, cookies, headers, URLs or tokens.
+export function layoutMeasurements(){
+  const root=document.documentElement, viewport=root.clientWidth;
+  const round=n=>Math.round(n*10)/10;
+  const size=el=>{
+    const r=el.getBoundingClientRect();
+    return {left:round(r.left),right:round(r.right),width:round(r.width),client:el.clientWidth,scroll:el.scrollWidth};
+  };
+  const asset=value=>{
+    try{
+      const url=new URL(value,location.origin);
+      return url.origin===location.origin&&/^\/assets\/[a-zA-Z0-9_-]+\.(css|js)$/.test(url.pathname)?url.pathname.split('/').pop():null;
+    }catch{return null;}
+  };
+  const assets=[...document.querySelectorAll('script[type="module"][src],link[rel="stylesheet"][href]')].map(el=>asset(el.getAttribute('src')||el.getAttribute('href'))).filter(Boolean);
+  const sheets=[...document.styleSheets].map(sheet=>asset(sheet.href)).filter(Boolean);
+  const account=[...document.querySelectorAll('main h2')].find(el=>el.textContent==='Account and data')?.nextElementSibling;
+  const accountStyle=account?{classPresent:account.classList.contains('account-identity'),wrap:getComputedStyle(account).overflowWrap,wordBreak:getComputedStyle(account).wordBreak,...size(account)}:null;
+  const known=['workspace','sidebar','main','topbar','workspace-actions','card','field','account-identity','mobile-nav-label','toast','app-dialog','subscription-row'];
+  const offenders=[...document.querySelectorAll('body *')].flatMap(el=>{
+    const r=el.getBoundingClientRect();
+    if(r.width<=0||r.height<=0)return [];
+    const spill=Math.max(r.right-viewport,-r.left,el.scrollWidth-el.clientWidth);
+    if(spill<=1)return [];
+    const label=[el,...(el.parentElement?[el.parentElement]:[])].map(node=>node.tagName.toLowerCase()+known.filter(k=>node.classList.contains(k)).map(k=>'.'+k).join('')).reverse().join(' > ');
+    return [{label,spill:round(spill),...size(el)}];
+  }).sort((a,b)=>b.spill-a.spill).slice(0,12);
+  return {inner:innerWidth,client:viewport,scroll:root.scrollWidth,body:document.body.scrollWidth,scrollX:round(scrollX),dpr:devicePixelRatio,assets,sheets,accountStyle,offenders};
+}
+export function localBuildAssets(html){
+  // The local build is optional and might be older than the deployed version.
+  // Use it as a diagnostic comparison, never as proof of the active deployment.
+  return [...new Set([...html.matchAll(/(?:src|href)=["']\/assets\/([a-zA-Z0-9_-]+\.(?:css|js))["']/g)].map(m=>m[1]))];
+}
 const verify=(ok,label)=>{if(!ok)throw Error('CHECK: '+label);console.log('PASS '+label);};
 const secretPassword=()=>'Pf!'+randomBytes(24).toString('base64url');
 const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
@@ -143,7 +178,17 @@ async function main(){
       await page.setViewportSize({width,height:844});
       for(const name of ['Overview','Subscriptions','Renewal review','Settings']){
         await nav(name);
-        if(!await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))throw Error('CHECK: Horizontal overflow in '+name+' at '+width+'px');
+        // The heading is rendered even while the authenticated preferences query
+        // is pending. Wait until the account controls are actually mounted.
+        if(name==='Settings')await expect(page.getByRole('heading',{name:'Account and data',exact:true})).toBeVisible();
+        await page.evaluate(()=>Promise.race([new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))),new Promise(done=>setTimeout(done,250))]));
+        const measurements=await page.evaluate(layoutMeasurements);
+        if(measurements.scroll>measurements.inner+1||name==='Settings'&&width===320){
+          let localAssets=[];
+          try{localAssets=localBuildAssets(readFileSync(new URL('../dist/staging/client/index.html',import.meta.url),'utf8'));}catch{}
+          console.log('LAYOUT '+JSON.stringify({page:name,width,browser:browser.version(),localAssets,...measurements}));
+        }
+        if(measurements.scroll>measurements.inner+1)throw Error('CHECK: Horizontal overflow in '+name+' at '+width+'px (see LAYOUT above)');
         if(width<=760){
           await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
           verify(await page.getByRole('navigation',{name:'Main navigation'}).evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1;}),'Mobile navigation remains reachable: '+name+' at '+width+'px');

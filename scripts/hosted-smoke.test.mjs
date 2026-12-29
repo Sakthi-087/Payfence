@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {hostedTarget,assertEmptyProject,extractAccessToken,acquireAccessToken,verifyCliAccess} from './hosted-smoke.mjs';
+import {hostedTarget,assertEmptyProject,extractAccessToken,acquireAccessToken,verifyCliAccess,localBuildAssets} from './hosted-smoke.mjs';
 const origin='https://payfence-staging.example.workers.dev',ref='abcdefghijklmnopqrst';
 const args=['--confirm-hosted-staging',origin,ref];
 test('only explicit staging URL and project allowed',()=>{
@@ -34,4 +34,9 @@ test('scopes the CLI token to the exact protected API without following redirect
  await verifyCliAccess(origin,token,async (u,opts)=>{assert.equal(u,origin+'/api/config');assert.equal(opts.headers['cf-access-token'],token);assert.equal(opts.redirect,'manual');return Response.json({configured:true,turnstileSiteKey:null});});
  await assert.rejects(()=>verifyCliAccess(origin,token,async()=>new Response(null,{status:302})),/not accepted/);
  await assert.rejects(()=>verifyCliAccess(origin,token,async()=>Response.json({configured:false})),/Expected connected/);
+});
+
+test('local asset diagnostics report only fingerprinted bundle names, never arbitrary URLs or query strings',()=>{
+ const html='<script type="module" src="/assets/index-abc_123.js"></script><link rel="stylesheet" href="/assets/index-def456.css"><link href="/assets/index-def456.css"><script src="https://example.org/assets/private.js"></script><script src="/assets/secret.js?token=private"></script>';
+ assert.deepEqual(localBuildAssets(html),['index-abc_123.js','index-def456.css']);
 });
