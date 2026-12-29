@@ -1,7 +1,8 @@
-// Manual opt-in, dedicated EMPTY staging only. Cloudflare sign-in is manual;
-// the test uses disposable Supabase accounts and synthetic subscriptions.
-// No emails sent, no Access tokens exported, no credentials printed.
+// Manual opt-in, dedicated EMPTY staging only. cloudflared authenticates
+// in the normal browser; the test uses disposable Supabase accounts.
+// No emails sent, no Access tokens exported by the test, no credentials printed.
 import {randomBytes,randomUUID} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
@@ -15,6 +16,33 @@ export function hostedTarget(args){
   const [opt,origin,ref,...rest]=args;
   if(opt!=='--confirm-hosted-staging'||rest.length||!/^https:\/\/payfence-staging\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/.test(origin||'')||!/^[a-z0-9]{20}$/.test(ref||''))throw Error('Usage: npm run test:hosted-staging -- --confirm-hosted-staging https://payfence-staging.YOUR-SUBDOMAIN.workers.dev STAGING_PROJECT_REF');
   return {origin,ref};
+}
+// Cloudflare documents this interactive CLI flow for agents. The app-specific
+// token is captured in memory; never echo CLI stdout or stderr.
+export function extractAccessToken(output,now=Date.now()){
+  const lines=String(output||'').split(/\r?\n/).map(x=>x.trim()).filter(x=>x.length<=16384&&/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(x));
+  if(lines.length!==1)throw Error('CHECK: cloudflared did not return exactly one application token.');
+  try{
+    const claim=JSON.parse(Buffer.from(lines[0].split('.')[1],'base64url').toString('utf8'));
+    const issuer=new URL(claim.iss);
+    if(issuer.protocol!=='https:'||!issuer.hostname.endsWith('.cloudflareaccess.com')||!Number.isFinite(claim.exp)||claim.exp*1000<=now||!claim.aud)throw Error();
+  }catch{throw Error('CHECK: cloudflared returned an expired or unexpected Access token.');}
+  return lines[0];
+}
+export function acquireAccessToken(origin,run=spawnSync){
+  console.log('Cloudflare will open your normal browser when authentication is needed. Complete sign-in there; the test will continue automatically.');
+  const r=run('cloudflared',['access','login',origin],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:240000});
+  if(r.error?.code==='ENOENT')throw Error('CHECK: cloudflared is missing. Install it with winget install --id Cloudflare.cloudflared --exact, open a new CMD and retry.');
+  if(r.error||r.status!==0)throw Error('CHECK: Cloudflare CLI authentication did not complete. Verify the normal browser sign-in and retry. No token was printed.');
+  return extractAccessToken(r.stdout);
+}
+export async function verifyCliAccess(origin,token,fetcher=fetch){
+  let r;
+  try{r=await fetcher(origin+'/api/config',{headers:{'cf-access-token':token},redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(20000)});}
+  catch{throw Error('CHECK: Could not verify the authenticated CLI session.');}
+  if(r.status!==200)throw Error('CHECK: The CLI token is not accepted by the staging API (HTTP '+r.status+').');
+  const cfg=await r.json().catch(()=>null);
+  if(cfg?.configured!==true||cfg.turnstileSiteKey)throw Error('CHECK: Expected connected staging with Turnstile intentionally deferred.');
 }
 const verify=(ok,label)=>{if(!ok)throw Error('CHECK: '+label);console.log('PASS '+label);};
 const secretPassword=()=>'Pf!'+randomBytes(24).toString('base64url');
@@ -39,12 +67,19 @@ async function main(){
   try{
     await assertEmptyProject(admin);
     console.log('PASS Dedicated staging database and Auth are empty');
+    phase='Cloudflare Access authentication in the normal browser';
+    const accessToken=acquireAccessToken(target.origin);
+    await verifyCliAccess(target.origin,accessToken);
+    console.log('PASS Cloudflare CLI authenticated the exact protected staging API');
     phase='opening a temporary test browser';
     // On Windows, use the installed Edge browser without downloading binaries.
     // No persistent user profile, screenshots, traces or cookie export.
     const executable=process.env.PAYFENCE_CHROMIUM_PATH;
     browser=await chromium.launch({headless:false,...(executable?{executablePath:executable}:process.platform==='win32'?{channel:'msedge'}:{})});
     const context=await browser.newContext({viewport:{width:1280,height:900},acceptDownloads:false});
+    // Access's documented application cookie carries the scoped JWT. Bind it
+    // to this exact HTTPS host only, not to all browser requests or redirects.
+    await context.addCookies([{name:'CF_Authorization',value:accessToken,url:target.origin,httpOnly:true,secure:true,sameSite:'Lax'}]);
     const page=await context.newPage();
     page.setDefaultTimeout(30000);
     const api=(path,method='GET',body)=>context.request.fetch(target.origin+'/api/'+path,{method,headers:{Origin:target.origin},...(body!==undefined?{data:body}:{}),maxRedirects:0,timeout:30000});
@@ -76,10 +111,10 @@ async function main(){
       await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
     };
     const nav=async(name)=>{await page.getByRole('button',{name,exact:true}).click();await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();};
-    phase='Cloudflare Access authentication';
-    console.log('Sign in to Cloudflare Access in the temporary browser when prompted. The test will continue automatically (up to 4 minutes).');
+    phase='verifying authorized test browser';
     await page.goto(target.origin+'/',{waitUntil:'domcontentloaded',timeout:60000});
-    await page.getByRole('button',{name:'Explore sample dashboard'}).waitFor({state:'visible',timeout:240000});
+    if(new URL(page.url()).origin!==target.origin)throw Error('CHECK: Access did not accept the app-scoped token in the temporary browser. No fixtures created.');
+    await page.getByRole('button',{name:'Explore sample dashboard'}).waitFor({state:'visible',timeout:30000});
     const cfg=await status('config','GET',undefined,200,'Authenticated deployed API configuration');
     const config=await cfg.json();
     verify(config.configured===true&&!config.turnstileSiteKey,'Deployed PayFence connected; Turnstile intentionally deferred');
