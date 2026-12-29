@@ -25,6 +25,7 @@
     "vitest.config.ts",
     "playwright.config.ts",
     "tests",
-    "vite.sample.config.ts"
+    "vite.sample.config.ts",
+    "vite.staging.config.ts"
   ]
 }

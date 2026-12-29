@@ -28,6 +28,23 @@ To preview the UI without Workerd or Supabase, run `npm run dev:sample`. This Vi
 5. Verify signup, confirmation, login, refresh after expiry, logout, password recovery, and account deletion with disposable test accounts; never use real financial data during staging.
 6. To test RLS, create accounts A and B; create a subscription as A, then use B's authenticated API client to select, mutate and delete it by known UUID. All attempts must return zero rows or an authorization error. Also test that an authenticated client cannot access reminder_outbox or execute privileged RPCs. Anonymous requests must not read any customer data.
 
+## Automated live staging verification
+
+Use a **new, empty, dedicated Supabase staging project**. This live check deliberately refuses existing authentication users or a non-empty subscription, preferences or reminder-outbox table. It creates two disposable accounts using admin-generated signup links (no email is sent), exercises the built Worker against the live database, checks token confirmation, refresh, recovery, sign-out, CRUD, import deduplication, owner isolation both through the Worker and direct PostgREST, and denial of privileged reminder operations. It attempts to delete only the two accounts it created and checks for cascading deletion, even after a test failure. It never calls Brevo, uses the production hostname, enables reminders, or disables CAPTCHA.
+
+1. Apply the migration in the staging project.
+2. Keep keys in your **local, git-ignored** `.dev.vars` file; copy the project reference from the Supabase project settings. Do not paste any server-only key into chat, code, a GitHub issue or a browser console.
+3. Set `PAYFENCE_STAGING_REF` to the dedicated project reference and `PAYFENCE_RUN_STAGING_SMOKE=YES` in that file. Remove the opt-in afterward.
+4. Run `npm run test:staging`. The script constructs an isolated Worker environment without external email or queue credentials and refuses a missing or mismatched staging ref. It will not automatically run in CI.
+5. If cleanup fails, manually remove only the test users whose email begins with `payfence-smoke-` from the dedicated staging project after verifying that they belong to this test.
+
+This is an integration harness, not a replacement for real inbox confirmation, password-based sign-in with Turnstile, account deletion with password confirmation, scheduler/queue delivery or Brevo end-to-end tests. The live check requires your configured staging project; the ordinary `npm run check` does not use real provider credentials.
+   
+## Cloudflare staging build
+Run `npm run check:staging` locally (no account login, cloud resource creation or live deployment). It builds a separate `payfence-staging` Worker with its own queues (`payfence-staging-renewals`, `payfence-staging-renewals-dead`), assets in `dist/staging`, and public workers.dev/preview routes disabled. Production `npm run deploy` still builds the normal production configuration from scratch.
+
+Before publishing a test URL, provision only those staging queues and use only staging database credentials and a verified test email setup. Deploy the isolated Worker with public routes disabled; configure Cloudflare Access for the staging Worker and restrict the allowed testers before enabling its workers.dev route. Test unauthorized requests from a logged-out browser. Do not attach `payfence.in` to staging, turn on public preview URLs, or share production secrets. Set staging APP_ORIGIN and the Supabase staging redirect URLs to the exact protected HTTPS URL once configured. For official setup steps see [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/).
+
 ## Deployment checklist
 - Create separate Worker environments/projects or use separate accounts for staging and production. Use a distinct queue namespace for each; the supplied config names the production queues.
 - Create Cloudflare Queues `payfence-renewals` and `payfence-renewals-dead` with `npx wrangler queues create <name>` after choosing the account. The cron runs every 15 minutes. Create a dead-letter queue review/alert before launch.
