@@ -1,0 +1,11 @@
+import {describe,it,expect} from 'vitest';
+import {subscriptionSchema,monthlyCost,nextRenewal,reviewReason,detectRecurring,parseCsv,importSubscriptions,exportCsv} from '../src/shared/domain';
+const sample={name:'Cloud',amount:1200,currency:'INR',cycle:'yearly',category:'Software',nextDate:'2027-01-31',status:'active',review:false,notes:''} as const;
+describe('domain and CSV',()=>{
+ it('validates calendar dates, amount precision and currency',()=>{expect(subscriptionSchema.safeParse(sample).success).toBe(true);for(const x of [{amount:-1},{nextDate:'2027-02-30'},{currency:'XYZ'},{amount:1.123},{currency:'JPY',amount:4.5}])expect(subscriptionSchema.safeParse({...sample,...x}).success).toBe(false);});
+ it('normalizes annual costs and clamps shorter months',()=>{expect(monthlyCost(sample)).toBe(100);expect(nextRenewal('2027-01-31','monthly')).toBe('2027-02-28');expect(nextRenewal('2024-02-29','yearly')).toBe('2025-02-28');});
+ it('flags only factual due dates and manual review',()=>{expect(reviewReason(sample,'2027-01-25')).toBe('Renews in 6 days');expect(reviewReason(sample,'2027-02-01')).toContain('Overdue');expect(reviewReason({...sample,status:'paused'},'2027-01-31')).toBeNull();});
+ it('parses escaped CSV and rejects malformed data',()=>{expect(parseCsv('name,amount\n"Hello, ""there""",12')[0].name).toBe('Hello, "there"');expect(()=>parseCsv('name,name\na,b')).toThrow();expect(()=>parseCsv('name\n"a"x')).toThrow();expect(importSubscriptions(exportCsv([sample]))[0]).toEqual(sample);expect(exportCsv([{...sample,name:'=1+1'}])).toContain("'=1+1");});
+ it('detects consistent monthly patterns and increases without mixing currencies',()=>{const rows='date,merchant,amount,currency\n2026-09-01,Cloud,100,INR\n2026-10-01,Cloud,100,INR\n2026-11-01,Cloud,120,INR\n2026-09-02,Cloud,5,USD';const result=detectRecurring(rows);expect(result).toHaveLength(1);expect(result[0].increase).toBe(20);expect(result[0].entry.nextDate).toBe('2026-12-01');expect(result[0].entry.review).toBe(true);});
+ it('rejects sporadic charges and two-charge speculation',()=>{expect(detectRecurring('date,merchant,amount,currency\n2026-09-01,A,100,INR\n2026-11-01,A,100,INR\n2026-11-11,A,100,INR')).toEqual([]);expect(detectRecurring('date,merchant,amount,currency\n2026-09-01,A,100,INR\n2026-10-01,A,100,INR')).toEqual([]);});
+});

@@ -1,0 +1,3 @@
+import {BarChart,Bar,CartesianGrid,XAxis,YAxis,Tooltip,ResponsiveContainer} from 'recharts';
+import {money,type Entry} from '../shared/domain';
+export default function SpendChart({rows,currency}:{rows:{category:string;amount:number}[];currency:Entry['currency']}){return <div className="chart"><ResponsiveContainer width="100%" height={240}><BarChart data={rows} layout="vertical" margin={{left:0,right:12}}><CartesianGrid horizontal={false} stroke="#e4ebe3"/><XAxis type="number" tick={{fontSize:11}}/><YAxis type="category" dataKey="category" width={92} tick={{fontSize:11}}/><Tooltip formatter={value=>money(Number(value),currency)}/><Bar dataKey="amount" fill="#438364" radius={5}/></BarChart></ResponsiveContainer></div>;}
