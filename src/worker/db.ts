@@ -2,11 +2,13 @@ import { createClient } from '@supabase/supabase-js';
 import type {Entry,Subscription} from '../shared/domain';
 export type Env={
  SUPABASE_URL?:string;SUPABASE_PUBLISHABLE_KEY?:string;SUPABASE_SERVICE_ROLE_KEY?:string;APP_ORIGIN?:string;
- BREVO_API_KEY?:string;BREVO_SENDER_EMAIL?:string;TURNSTILE_SITE_KEY?:string;
+ BREVO_API_KEY?:string;BREVO_SENDER_EMAIL?:string;BREVO_SANDBOX?:string;TURNSTILE_SITE_KEY?:string;
  RENEWALS?:Queue<{id:string}>;ASSETS?:Fetcher;
 };
 export function configured(env:Env){return Boolean(env.SUPABASE_URL&&env.SUPABASE_PUBLISHABLE_KEY&&env.APP_ORIGIN);}
-export function reminderDeliveryConfigured(env:Env){return Boolean(configured(env)&&env.SUPABASE_SERVICE_ROLE_KEY&&env.BREVO_API_KEY&&env.BREVO_SENDER_EMAIL&&env.RENEWALS);}
+export const renewalSmokeOrigin='https://payfence-renewal-smoke.test';
+export function validBrevoMode(env:Env){return env.BREVO_SANDBOX===undefined||env.BREVO_SANDBOX==='YES'&&env.APP_ORIGIN===renewalSmokeOrigin;}
+export function reminderDeliveryConfigured(env:Env){return Boolean(configured(env)&&env.SUPABASE_SERVICE_ROLE_KEY&&env.BREVO_API_KEY&&env.BREVO_SENDER_EMAIL&&env.RENEWALS&&validBrevoMode(env));}
 export function userClient(env:Env,token?:string){
  if(!configured(env))throw Error('Supabase is not configured.');
  return createClient(env.SUPABASE_URL!,env.SUPABASE_PUBLISHABLE_KEY!,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:token?{headers:{Authorization:'Bearer '+token}}:undefined});

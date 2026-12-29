@@ -4,7 +4,7 @@ import {bodyLimit} from 'hono/body-limit';
 import type {Context} from 'hono';
 import {z} from 'zod';
 import {subscriptionSchema,preferencesSchema,defaultPrefs, fingerprint} from '../shared/domain';
-import {configured,reminderDeliveryConfigured,userClient,adminClient,toRow,fromRow,type Env} from './db';
+import {configured,reminderDeliveryConfigured,validBrevoMode,userClient,adminClient,toRow,fromRow,type Env} from './db';
 import type {Session} from '@supabase/supabase-js';
 type Bindings={Bindings:Env;Variables:{token:string;userId:string;email:string}};
 type C=Context<Bindings>;
@@ -58,5 +58,35 @@ app.delete('/api/account',async c=>{
 app.notFound(c=>c.json({error:'Not found.'},404));
 app.onError((_e,c)=>{console.error('PayFence request failed');return c.json({error:'Service temporarily unavailable.'},500);});
 export async function scheduleRenewals(env:Env){if(!env.RENEWALS||!reminderDeliveryConfigured(env))return;const {data,error}=await adminClient(env).rpc('enqueue_renewals');if(error)throw Error('Renewal enqueue failed');for(let i=0;i<data.length;i+=100)await env.RENEWALS.sendBatch(data.slice(i,i+100).map((row:{id:string})=>({body:{id:row.id}})));}
-export async function processRenewal(env:Env,id:string){if(!env.BREVO_API_KEY||!env.BREVO_SENDER_EMAIL)throw Error('Brevo is not configured');const db=adminClient(env);const {data,error}=await db.rpc('claim_renewal',{p_id:id});if(error)throw Error('Claim failed');const r=data?.[0];if(!r)return;let state='uncertain',providerId:string|null=null;try{const response=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':env.BREVO_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({sender:{email:env.BREVO_SENDER_EMAIL,name:'PayFence'},to:[{email:r.email}],subject:'Upcoming subscription renewal',textContent:`Your tracked subscription renews on ${r.renewal_date}: ${r.merchant} (${r.currency} ${r.amount}). Open PayFence to review the renewal. PayFence does not block charges. Manage reminders in Settings.`})});if(response.ok){state='sent';const body=await response.json<{messageId?:string}>().catch(()=>({}));providerId='messageId'in body?body.messageId||null:null;}else if(response.status>=400&&response.status<500&&response.status!==408){state='failed';}}catch{/* ambiguous provider response is not retried automatically */}const saved=await db.from('reminder_outbox').update({state,provider_id:providerId,updated_at:new Date().toISOString()}).eq('id',id).eq('state','sending');if(saved.error)throw Error('Reminder status update failed');if(state!=='sent')console.warn('Renewal delivery requires review',state);}
+export async function processRenewal(env:Env,id:string){
+ if(!env.BREVO_API_KEY||!env.BREVO_SENDER_EMAIL||!validBrevoMode(env))throw Error('Brevo is not configured');
+ const db=adminClient(env);
+ const {data,error}=await db.rpc('claim_renewal',{p_id:id});
+ if(error)throw Error('Claim failed');
+ const r=data?.[0];if(!r)return;
+ let state='uncertain',providerId:string|null=null;
+ // Sandbox runs are local and restricted to generated non-deliverable recipients.
+ const sandbox=env.BREVO_SANDBOX==='YES';
+ if(sandbox&&!/^payfence-renewal-[0-9a-f]{32}@example\.com$/.test(r.email))state='failed';
+ else try{
+  const response=await fetch('https://api.brevo.com/v3/smtp/email',{
+   method:'POST',headers:{'api-key':env.BREVO_API_KEY,'Content-Type':'application/json'},
+   body:JSON.stringify({
+    sender:{email:env.BREVO_SENDER_EMAIL,name:'PayFence'},to:[{email:r.email}],
+    ...(sandbox?{headers:{'X-Sib-Sandbox':'drop'}}:{}),
+    subject:'Upcoming subscription renewal',
+    textContent:`Your tracked subscription renews on ${r.renewal_date}: ${r.merchant} (${r.currency} ${r.amount}). Open PayFence to review the renewal. PayFence does not block charges. Manage reminders in Settings.`
+   }),redirect:'error',signal:AbortSignal.timeout(20000)
+  });
+  if(response.ok){
+   const body=await response.json<{messageId?:string}>().catch(()=>({}));
+   // An API acknowledgment is not proof of delivery. Malformed successful
+   // responses remain ambiguous rather than falsely recording acceptance.
+   if('messageId'in body&&typeof body.messageId==='string'&&body.messageId.trim()&&body.messageId.length<=512){state='sent';providerId=body.messageId;}
+  }else if(response.status>=400&&response.status<500&&response.status!==408){state='failed';}
+ }catch{/* ambiguous provider response is not retried automatically */}
+ const saved=await db.from('reminder_outbox').update({state,provider_id:providerId,updated_at:new Date().toISOString()}).eq('id',id).eq('state','sending');
+ if(saved.error)throw Error('Reminder status update failed');
+ if(state!=='sent')console.warn('Renewal delivery requires review',state);
+}
 export default {fetch:app.fetch,scheduled(_event:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(scheduleRenewals(env));},async queue(batch:MessageBatch<{id:string}>,env:Env){for(const message of batch.messages){try{await processRenewal(env,message.body.id);message.ack();}catch{message.retry();}}}};

@@ -116,6 +116,18 @@ The responsive checks wait for authenticated Settings controls to mount. At 320p
 
 The test refuses a public URL or a nonempty database/Auth project. It checks the deployed API, confirms two disposable users through admin-generated token links without any email, tests secure cookies, mobile UI CRUD and viewport behavior, cross-account reads/updates/deletes, preferences isolation, real password sign-in, renewal review, synthetic CSV import, recovery and account removal. It attempts to clean up only users created during that run and verifies the project returns to empty. Never use this with production or customer data; if interrupted, review only synthetic users with the `payfence-hosted-` prefix in the dedicated staging project before retrying. It does not test real inbox deliverability, Turnstile, physical mobile hardware or Brevo queue deliveries.
 
+## Renewal notification staging checks
+
+Keep the deployed staging Worker's email secrets **unset**. These checks run the exact locally built staging Worker against the dedicated empty staging database, with an in-memory queue (not the deployed Cloudflare Queues). The protected hosted API is checked first to ensure email delivery remains disabled. Use only disposable synthetic data.
+
+```cmd
+npm run test:renewals-staging -- --confirm-renewal-staging https://payfence-staging.YOUR-SUBDOMAIN.workers.dev STAGING_PROJECT_REF
+```
+
+The default mode simulates Brevo and ignores any local Brevo credentials. It checks the scheduled handler, due/paused/future filtering, enqueue deduplication, queue processing, duplicate messages, pause and opt-out revalidation, recorded provider acceptance, known failure, ambiguous failure (no automatic resend) and fixture cleanup. No Brevo API request is made.
+
+For real Brevo **sandbox** API acceptance only, put a dedicated Brevo API key and verified sender address in the ignored local `.dev.vars` file (never paste a key into chat or upload it to staging). Then add `--brevo-sandbox` to the same command. The local Worker includes Brevo's documented JSON `headers: {"X-Sib-Sandbox":"drop"}`; a separate request guard blocks missing drop headers, unrecognized destinations and any non-synthetic recipient. No email is delivered and no provider email log is created. The test records acceptance in the disposable outbox and deletes the fixture. Real Brevo sender/domain authentication, Supabase custom SMTP, inbox delivery, actual hosted queue delivery, monitoring and production configuration still require separate validation.
+
 ## Deployment checklist
 - Create separate Worker environments/projects or use separate accounts for staging and production. Use a distinct queue namespace for each; the supplied config names the production queues.
 - Create Cloudflare Queues `payfence-renewals` and `payfence-renewals-dead` with `npx wrangler queues create <name>` after choosing the account. The cron runs every 15 minutes. Create a dead-letter queue review/alert before launch.

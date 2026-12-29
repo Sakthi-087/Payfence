@@ -183,6 +183,39 @@ describe('renewal delivery against simulated providers',()=>{
    expect(calls[2].body).toMatchObject({state:expected,provider_id:status===201?'example-message':null});
   });
  }
+ it('includes Brevo sandbox drop header only for explicitly local synthetic delivery',async()=>{
+  const sandbox={...env,APP_ORIGIN:'https://payfence-renewal-smoke.test',BREVO_SANDBOX:'YES'};
+  const email='payfence-renewal-'+'a'.repeat(32)+'@example.com';
+  const calls=mockProvider(c=>{
+   if(c.url.includes('/rpc/claim_renewal'))return json([{...claimed,email}]);
+   if(c.url==='https://api.brevo.com/v3/smtp/email')return json({messageId:'sandbox-accepted'},201);
+   return new Response(null,{status:204});
+  });
+  await processRenewal(sandbox,id);
+  expect(calls[1].body).toMatchObject({to:[{email}],headers:{'X-Sib-Sandbox':'drop'}});
+  expect(calls[2].body).toMatchObject({state:'sent',provider_id:'sandbox-accepted'});
+ });
+ it('fails closed for sandbox configuration outside the local test origin',async()=>{
+  const calls=mockProvider(()=>{throw Error('No provider calls permitted');});
+  await expect(processRenewal({...env,BREVO_SANDBOX:'YES'},id)).rejects.toThrow('Brevo is not configured');
+  expect(calls).toHaveLength(0);
+ });
+ it('blocks non-synthetic addresses in sandbox and makes no Brevo request',async()=>{
+  const calls=mockProvider(c=>c.url.includes('/rpc/claim_renewal')?json([claimed]):new Response(null,{status:204}));
+  await processRenewal({...env,APP_ORIGIN:'https://payfence-renewal-smoke.test',BREVO_SANDBOX:'YES'},id);
+  expect(calls).toHaveLength(2);
+  expect(calls[1].url).toContain('/rest/v1/reminder_outbox');
+  expect(calls[1].body).toMatchObject({state:'failed',provider_id:null});
+ });
+ it('does not call an acceptance delivery without a provider message ID',async()=>{
+  const calls=mockProvider(c=>{
+   if(c.url.includes('/rpc/claim_renewal'))return json([claimed]);
+   if(c.url==='https://api.brevo.com/v3/smtp/email')return json({},201);
+   return new Response(null,{status:204});
+  });
+  await processRenewal(env,id);
+  expect(calls[2].body).toMatchObject({state:'uncertain',provider_id:null});
+ });
  it('does not call Brevo when SQL claim returned no row',async()=>{
   const calls=mockProvider(()=>json([]));
   await processRenewal(env,id);
