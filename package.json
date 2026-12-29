@@ -9,9 +9,9 @@
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
-    "check": "npm run build && npm test && npm run test:deploy-staging",
+    "check": "npm run build && npm test && npm run test:deploy-staging && npm run test:production",
     "build": "tsc --noEmit && vite build",
-    "deploy": "npm run build && wrangler deploy",
+    "deploy": "node scripts/production-gate.mjs --deploy",
     "preview": "wrangler dev",
     "e2e": "playwright test",
     "dev:sample": "vite --config vite.sample.config.ts",
@@ -24,7 +24,9 @@
     "test:hosted-staging": "node scripts/hosted-smoke.mjs",
     "release:staging": "node scripts/release-staging.mjs",
     "test:turnstile-staging": "node scripts/turnstile-staging.mjs",
-    "test:renewals-staging": "npm run build:staging && node scripts/renewals-staging.mjs"
+    "test:renewals-staging": "npm run build:staging && node scripts/renewals-staging.mjs",
+    "check:production": "node scripts/production-gate.mjs --dry-run",
+    "test:production": "node --test scripts/production-gate.test.mjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "1.3.8",

@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync, readFileSync, rmSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {assertPrivacyLogs} from './production-gate.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const configPath='dist/staging/payfence_staging/wrangler.json';
@@ -22,6 +23,7 @@ export function assertPrivateConfig(c, built=false){
       c.assets?.binding!=='ASSETS'){
     throw Error('Refusing deployment: expected only the private PayFence staging Worker, assets and queues.');
   }
+  assertPrivacyLogs(c);
 }
 
 function nodeCommand(script,args,{capture=false}={}){

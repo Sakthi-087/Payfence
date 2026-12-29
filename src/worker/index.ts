@@ -22,6 +22,7 @@ const missingChallenge=(c:C,token?:string)=>Boolean(c.env.TURNSTILE_SITE_KEY&&!t
 const json=async<T>(c:C,schema:z.ZodType<T>)=>{const parsed=schema.safeParse(await c.req.json().catch(()=>null));if(!parsed.success)return null;return parsed.data;};
 app.use('/api/*',async(c,next)=>{c.header('Cache-Control','no-store');c.header('X-Content-Type-Options','nosniff');c.header('Referrer-Policy','no-referrer');if(!['GET','HEAD','OPTIONS'].includes(c.req.method)&&c.req.header('Origin')!==origin(c))return c.json({error:'Invalid request origin.'},403);await next();});
 app.use('/api/*',bodyLimit({maxSize:256*1024,onError:c=>c.json({error:'Request exceeds 256 KB.'},413)}));
+app.get('/api/health',c=>c.json({status:'ok'}));
 app.get('/api/config',c=>c.json({configured:configured(c.env),turnstileSiteKey:c.env.TURNSTILE_SITE_KEY||null,emailRemindersConfigured:reminderDeliveryConfigured(c.env)}));
 app.use('/api/*',async(c,next)=>{if(!configured(c.env))return c.json({error:'Connect Supabase before using a real account.'},503);await next();});
 app.post('/api/auth/signup',async c=>{const x=await json(c,creds);if(!x)return c.json({error:'Use a valid email and password of at least 12 characters.'},400);if(missingChallenge(c,x.captchaToken))return c.json({error:'Complete the security check and try again.'},400);const {error}=await userClient(c.env).auth.signUp({email:x.email,password:x.password,options:{emailRedirectTo:origin(c),captchaToken:x.captchaToken}});if(error)return c.json({error:'Unable to register. Check your information and try again.'},400);return c.json({message:'Check your email to confirm your account.'});});
@@ -56,8 +57,14 @@ app.delete('/api/account',async c=>{
  clear(c);return c.json({ok:true});
 });
 app.notFound(c=>c.json({error:'Not found.'},404));
-app.onError((_e,c)=>{console.error('PayFence request failed');return c.json({error:'Service temporarily unavailable.'},500);});
-export async function scheduleRenewals(env:Env){if(!env.RENEWALS||!reminderDeliveryConfigured(env))return;const {data,error}=await adminClient(env).rpc('enqueue_renewals');if(error)throw Error('Renewal enqueue failed');for(let i=0;i<data.length;i+=100)await env.RENEWALS.sendBatch(data.slice(i,i+100).map((row:{id:string})=>({body:{id:row.id}})));}
+app.onError((_e,c)=>{console.error({event:'payfence_api_error'});return c.json({error:'Service temporarily unavailable.'},500);});
+export async function scheduleRenewals(env:Env){
+ if(!env.RENEWALS||!reminderDeliveryConfigured(env))return 0;
+ const {data,error}=await adminClient(env).rpc('enqueue_renewals');
+ if(error||!Array.isArray(data))throw Error('Renewal enqueue failed');
+ for(let i=0;i<data.length;i+=100)await env.RENEWALS.sendBatch(data.slice(i,i+100).map((row:{id:string})=>({body:{id:row.id}})));
+ return data.length;
+}
 export async function processRenewal(env:Env,id:string){
  if(!env.BREVO_API_KEY||!env.BREVO_SENDER_EMAIL||!validBrevoMode(env))throw Error('Brevo is not configured');
  const db=adminClient(env);
@@ -87,6 +94,25 @@ export async function processRenewal(env:Env,id:string){
  }catch{/* ambiguous provider response is not retried automatically */}
  const saved=await db.from('reminder_outbox').update({state,provider_id:providerId,updated_at:new Date().toISOString()}).eq('id',id).eq('state','sending');
  if(saved.error)throw Error('Reminder status update failed');
- if(state!=='sent')console.warn('Renewal delivery requires review',state);
+ if(state!=='sent')console.warn({event:'payfence_renewal_review',state});
 }
-export default {fetch:app.fetch,scheduled(_event:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(scheduleRenewals(env));},async queue(batch:MessageBatch<{id:string}>,env:Env){for(const message of batch.messages){try{await processRenewal(env,message.body.id);message.ack();}catch{message.retry();}}}};
+// Log fixed event names, counts and bounded states only. Never log URLs,
+ // account IDs, message payloads, provider responses or exceptions.
+ export async function runScheduled(env:Env){
+  if(!reminderDeliveryConfigured(env)){console.info({event:'payfence_renewal_disabled'});return;}
+  try{const enqueued=await scheduleRenewals(env);console.info({event:'payfence_renewal_scheduled',enqueued});}
+  catch{console.error({event:'payfence_renewal_schedule_failed'});throw Error('Renewal schedule failed');}
+ }
+ export async function consumeRenewals(batch:MessageBatch<{id:string}>,env:Env){
+  let acknowledged=0,retried=0,invalid=0;
+  for(const message of batch.messages){
+   try{
+    const id=z.uuid().safeParse(message.body?.id);
+    if(!id.success){invalid++;throw Error('Invalid reminder message');}
+    await processRenewal(env,id.data);message.ack();acknowledged++;
+   }catch{message.retry();retried++;}
+  }
+  const report={event:'payfence_renewal_queue',acknowledged,retried,invalid};
+  if(retried)console.warn(report);else console.info(report);
+ }
+ export default {fetch:app.fetch,scheduled(_event:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(runScheduled(env));},queue:consumeRenewals};

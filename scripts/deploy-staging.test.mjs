@@ -15,7 +15,8 @@ for(const [name,change] of [
  ['production queue',c=>c.queues.producers[0].queue='payfence-renewals'],
  ['production dead-letter queue',c=>c.queues.consumers[0].dead_letter_queue='payfence-renewals-dead'],
  ['unexpected variables',c=>c.vars={APP_ORIGIN:'https://payfence.in'}],
- ['other assets',c=>c.assets.directory='./dist/client']
+ ['other assets',c=>c.assets.directory='./dist/client'],
+ ['raw invocation logging',c=>c.observability.logs.invocation_logs=true]
 ]){
  test('refuses '+name,()=>{
   const candidate=structuredClone(config);change(candidate);
