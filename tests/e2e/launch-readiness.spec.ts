@@ -1,0 +1,122 @@
+import {test,expect,type Page} from '@playwright/test';
+
+// Fully synthetic challenge. No real Turnstile, credentials, provider email
+// or account deletion requests leave the browser in these tests.
+const stub=`
+let serial=0;
+window.turnstile={
+ ready:fn=>fn(),
+ render:(el,opts)=>{
+  const id=String(++serial);
+  el.dataset.mockId=id;el.dataset.mockSize=opts.size;
+  for(const [name,fn] of [
+    ['Complete test challenge',()=>opts.callback('synthetic-token-'+id)],
+    ['Expire test challenge',()=>opts['expired-callback']()],
+    ['Fail test challenge',()=>opts['error-callback']()]
+  ]){
+   const button=document.createElement('button');button.type='button';button.textContent=name;
+   button.onclick=fn;el.append(button);
+  }
+  return id;
+ },
+ remove:id=>{const el=document.querySelector('[data-mock-id="'+id+'"]');if(el)el.replaceChildren()}
+};
+`;
+async function mocked(page:Page,{signedIn=false,siteKey=true,reminders=false,available=false}={}){
+ const calls:{path:string;body:unknown}[]=[];
+ await page.route('https://challenges.cloudflare.com/**',r=>r.fulfill({contentType:'application/javascript',body:stub}));
+ await page.route('**/api/**',async r=>{
+  const path=new URL(r.request().url()).pathname;
+  if(r.request().method()==='GET'){
+   const data:Record<string,unknown>={
+    '/api/config':{configured:true,turnstileSiteKey:siteKey?'synthetic-site-key':null,emailRemindersConfigured:available},
+    '/api/session':{email:'fixture@example.com'},
+    '/api/subscriptions':{items:[]},
+    '/api/preferences':{emailReminders:reminders,leadDays:3}
+   };
+   if(path==='/api/session'&&!signedIn)return r.fulfill({status:401,json:{error:'Not signed in'}});
+   if(path in data)return r.fulfill({json:data[path]});
+  }
+  if(path==='/api/auth/refresh')return r.fulfill({status:401,json:{error:'Not signed in'}});
+  calls.push({path,body:r.request().postDataJSON()});
+  if(path==='/api/preferences')return r.fulfill({json:r.request().postDataJSON()});
+  return r.fulfill({status:400,json:{error:'Synthetic rejection'}});
+ });
+ await page.setViewportSize({width:320,height:844});
+ await page.goto('/');
+ return calls;
+}
+test('challenge expiry, provider failure and retries require a fresh compact widget',async({page})=>{
+ const calls=await mocked(page);
+ await page.getByLabel('Email',{exact:true}).fill('fixture@example.com');
+ await page.getByLabel('Password',{exact:true}).fill('synthetic-password');
+ const signIn=page.getByRole('button',{name:'Sign in',exact:true});
+ await expect(signIn).toBeDisabled();
+ await expect(page.locator('[data-mock-size]')).toHaveAttribute('data-mock-size','compact');
+ await page.getByRole('button',{name:'Complete test challenge'}).click();
+ await expect(signIn).toBeEnabled();
+ await page.getByRole('button',{name:'Expire test challenge'}).click();
+ await expect(signIn).toBeDisabled();
+ await expect(page.getByText('Security check expired. Try again.')).toBeVisible();
+ await page.getByRole('button',{name:'Retry security check'}).click();
+ await page.getByRole('button',{name:'Complete test challenge'}).click();
+ await signIn.click();
+ await expect(page.getByText('Synthetic rejection')).toBeVisible();
+ await expect(signIn).toBeDisabled();
+ expect(calls).toHaveLength(1);
+ expect(calls[0]).toMatchObject({path:'/api/auth/login',body:{captchaToken:'synthetic-token-2'}});
+ await page.getByRole('button',{name:'Fail test challenge'}).click();
+ await expect(page.getByText('Security check unavailable. Try again.')).toBeVisible();
+ await expect(signIn).toBeDisabled();
+ await page.getByRole('button',{name:'Retry security check'}).click();
+ await page.getByRole('button',{name:'Complete test challenge'}).click();
+ await expect(signIn).toBeEnabled();
+ await page.getByRole('button',{name:'Forgot password?'}).click();
+ await expect(page.getByRole('button',{name:'Send recovery link'})).toBeDisabled();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+});
+
+test('account deletion invalidates the challenge on close and on rejected password',async({page})=>{
+ const calls=await mocked(page,{signedIn:true});
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ await page.getByRole('button',{name:'Delete account',exact:true}).click();
+ const remove=page.getByRole('button',{name:'Permanently delete',exact:true});
+ await expect(remove).toBeDisabled();
+ await page.getByRole('button',{name:'Complete test challenge'}).click();
+ await expect(remove).toBeEnabled();
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await page.getByRole('button',{name:'Delete account',exact:true}).click();
+ await expect(remove).toBeDisabled();
+ await page.getByLabel('Current password').fill('synthetic-password');
+ await page.getByRole('button',{name:'Complete test challenge'}).click();
+ await remove.click();
+ await expect(page.getByText('Synthetic rejection')).toBeVisible();
+ await expect(remove).toBeDisabled();
+ expect(calls).toHaveLength(1);expect(calls[0]).toMatchObject({path:'/api/account',body:{captchaToken:'synthetic-token-2'}});
+});
+
+test('unavailable delivery disables new opt-ins, but an existing opt-in can be revoked',async({page})=>{
+ await mocked(page,{signedIn:true,siteKey:false});
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ await expect(page.getByLabel('Email renewal reminders')).toBeDisabled();
+ await expect(page.getByText(/Email reminders are not available yet/)).toBeVisible();
+});
+test('unavailable delivery permits disabling previously enabled reminders',async({page})=>{
+ const calls=await mocked(page,{signedIn:true,siteKey:false,reminders:true});
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ const checkbox=page.getByLabel('Email renewal reminders');
+ await expect(checkbox).toBeChecked();
+ await checkbox.uncheck();
+ await page.getByRole('button',{name:'Save preferences'}).click();
+ await expect(page.getByText('Preferences saved.')).toBeVisible();
+ expect(calls).toMatchObject([{path:'/api/preferences',body:{emailReminders:false,leadDays:3}}]);
+});
+test('fully configured delivery allows new opt-in',async({page})=>{
+ const calls=await mocked(page,{signedIn:true,siteKey:false,available:true});
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ await page.getByLabel('Email renewal reminders').check();
+ await page.getByLabel('Send before renewal').selectOption('7');
+ await page.getByRole('button',{name:'Save preferences'}).click();
+ await expect(page.getByText('Preferences saved.')).toBeVisible();
+ expect(calls).toMatchObject([{path:'/api/preferences',body:{emailReminders:true,leadDays:7}}]);
+});

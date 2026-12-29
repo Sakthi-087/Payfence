@@ -6,6 +6,7 @@ export type Env={
  RENEWALS?:Queue<{id:string}>;ASSETS?:Fetcher;
 };
 export function configured(env:Env){return Boolean(env.SUPABASE_URL&&env.SUPABASE_PUBLISHABLE_KEY&&env.APP_ORIGIN);}
+export function reminderDeliveryConfigured(env:Env){return Boolean(configured(env)&&env.SUPABASE_SERVICE_ROLE_KEY&&env.BREVO_API_KEY&&env.BREVO_SENDER_EMAIL&&env.RENEWALS);}
 export function userClient(env:Env,token?:string){
  if(!configured(env))throw Error('Supabase is not configured.');
  return createClient(env.SUPABASE_URL!,env.SUPABASE_PUBLISHABLE_KEY!,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:token?{headers:{Authorization:'Bearer '+token}}:undefined});

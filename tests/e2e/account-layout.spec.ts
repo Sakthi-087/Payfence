@@ -20,7 +20,7 @@ for(const classicScrollbar of [false,true]){
     await route.fulfill({status:201,json:{item}});return;
    }
    const responses:Record<string,unknown>={
-    '/api/config':{configured:true,turnstileSiteKey:null},
+    '/api/config':{configured:true,turnstileSiteKey:null,emailRemindersConfigured:false},
     '/api/session':{email},
     '/api/subscriptions':{items},
     '/api/preferences':{emailReminders:false,leadDays:3}

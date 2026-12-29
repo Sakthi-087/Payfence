@@ -14,9 +14,9 @@ const ctx={} as ExecutionContext;
 const user={id:'00000000-0000-4000-8000-000000000001',email:'fixture@example.com',email_confirmed_at:'2026-12-29T00:00:00Z',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},created_at:'2026-12-29T00:00:00Z'};
 const session={access_token:'test-access',refresh_token:'test-refresh',expires_in:3600,token_type:'bearer',user};
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
-async function request(path:string,method='GET',body?:unknown,cookie?:string){
+async function request(path:string,method='GET',body?:unknown,cookie?:string,bindings:Env=env){
  const headers=new Headers({Origin:env.APP_ORIGIN!});if(body!==undefined)headers.set('Content-Type','application/json');if(cookie)headers.set('Cookie',cookie);
- return worker.fetch(new Request(env.APP_ORIGIN+'/api/'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)}),env,ctx);
+ return worker.fetch(new Request(env.APP_ORIGIN+'/api/'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)}),bindings,ctx);
 }
 type Call={url:string;method:string;headers:Headers;body:unknown};
 function mockProvider(handler:(c:Call)=>Response|Promise<Response>){
@@ -77,6 +77,50 @@ describe('Worker auth against simulated Supabase responses',()=>{
   expect(await response.json()).toEqual({email:user.email});
   expect(calls[0].headers.get('Authorization')).toBe('Bearer test-access');
   expect(calls[0].headers.get('apikey')).toBe(env.SUPABASE_PUBLISHABLE_KEY);
+ });
+});
+
+describe('configured CAPTCHA and reminder capability',()=>{
+ const protectedEnv={...env,TURNSTILE_SITE_KEY:'synthetic-site-key'};
+ const credentials={email:user.email,password:'example-password-long'};
+ it('requires a challenge before forwarding signup, login and recovery email requests',async()=>{
+  const calls=mockProvider(()=>{throw Error('Provider must not be contacted');});
+  for(const path of ['auth/signup','auth/login','auth/forgot']){
+   const payload=path==='auth/forgot'?{email:user.email}:credentials;
+   for(const token of [undefined,'','   ']){
+    const response=await request(path,'POST',{...payload,captchaToken:token},undefined,protectedEnv);
+    expect(response.status).toBe(400);
+    expect(response.headers.getSetCookie()).toHaveLength(0);
+   }
+  }
+  expect(calls).toHaveLength(0);
+ });
+ it('forwards the CAPTCHA token to Supabase for actual validation, and rejects provider refusal',async()=>{
+  const calls=mockProvider(()=>json({code:'captcha_failed',message:'Captcha failed'},400));
+  const response=await request('auth/login','POST',{...credentials,captchaToken:'synthetic-challenge'},undefined,protectedEnv);
+  expect(response.status).toBe(401);
+  expect(response.headers.getSetCookie()).toHaveLength(0);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].body).toMatchObject({gotrue_meta_security:{captcha_token:'synthetic-challenge'}});
+ });
+ it('does not attempt password confirmation or account deletion without a configured challenge',async()=>{
+  const calls=mockProvider(c=>{if(c.url.endsWith('/auth/v1/user'))return json(user);throw Error('Unexpected privileged action');});
+  const response=await request('account','DELETE',{password:credentials.password},'pf_access=test-access',protectedEnv);
+  expect(response.status).toBe(400);expect(calls).toHaveLength(1);
+ });
+ it('reports configuration presence only and requires the complete reminder pipeline for opt-in',async()=>{
+  const queue={sendBatch:vi.fn()} as unknown as Queue<{id:string}>;
+  const full={...env,RENEWALS:queue};
+  const res=await request('config','GET',undefined,undefined,full);
+  expect(await res.json()).toEqual({configured:true,turnstileSiteKey:null,emailRemindersConfigured:true});
+  const incomplete={...full,SUPABASE_SERVICE_ROLE_KEY:undefined};
+  const missing=await request('config','GET',undefined,undefined,incomplete);
+  expect(await missing.json()).toMatchObject({emailRemindersConfigured:false});
+  const calls=mockProvider(c=>c.url.endsWith('/auth/v1/user')?json(user):new Response(null,{status:204}));
+  const blocked=await request('preferences','PUT',{emailReminders:true,leadDays:3},'pf_access=test-access',incomplete);
+  expect(blocked.status).toBe(503);expect(calls).toHaveLength(1);
+  const off=await request('preferences','PUT',{emailReminders:false,leadDays:3},'pf_access=test-access',incomplete);
+  expect(off.status).toBe(200);expect(calls).toHaveLength(3);
  });
 });
 

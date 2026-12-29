@@ -9,7 +9,7 @@ export async function api<T>(path:string,method='GET',body?:unknown,retry=true):
  return result as T;
 }
 export const service={
- config:()=>api<{configured:boolean;turnstileSiteKey:string|null}>('config'),
+ config:()=>api<{configured:boolean;turnstileSiteKey:string|null;emailRemindersConfigured:boolean}>('config'),
  session:()=>api<{email:string}>('session'),
  list:()=>api<{items:Subscription[]}>('subscriptions'),
  save:(entry:Entry,id?:string)=>api<{item:Subscription}>('subscriptions'+(id?'/'+id:''),id?'PUT':'POST',entry),

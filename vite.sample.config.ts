@@ -12,7 +12,7 @@ export default defineConfig({
         res.setHeader('Content-Type','application/json');
         res.setHeader('Cache-Control','no-store');
         if(req.method==='GET'&&req.url?.split('?')[0]==='/config'){
-          res.end(JSON.stringify({configured:false,turnstileSiteKey:null}));return;
+          res.end(JSON.stringify({configured:false,turnstileSiteKey:null,emailRemindersConfigured:false}));return;
         }
         res.statusCode=503;
         res.end(JSON.stringify({error:'Sample preview only. Start npm run dev to use configured account services.'}));
