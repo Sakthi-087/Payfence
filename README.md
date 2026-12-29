@@ -55,6 +55,20 @@ This builds and verifies the dedicated staging configuration, dry-runs the deplo
 
 Before publishing a test URL, use only staging database credentials and a verified test email setup. Deploy the isolated Worker with public routes disabled; configure Cloudflare Access for the staging Worker and restrict the allowed testers before enabling its workers.dev route. Test unauthorized requests from a logged-out browser. Do not attach `payfence.in` to staging, turn on public preview URLs, or share production secrets. Set staging APP_ORIGIN and the Supabase staging redirect URLs to the exact protected HTTPS URL once configured. For official setup steps see [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/).
 
+### Configure staging after enabling Cloudflare Access
+
+In the staging Worker's Security tab, protect **All traffic** with an allow policy limited to authorized Cloudflare account members, not all Workers in the account. Enable only the staging production `workers.dev` URL in Domains; keep Preview URLs disabled. Verify an unauthenticated visit prompts for Access sign-in.
+
+Use the local `.dev.vars` containing the already-tested dedicated Supabase staging credentials:
+
+```bash
+npm run configure:staging -- --confirm-staging https://payfence-staging.YOUR-SUBDOMAIN.workers.dev STAGING_PROJECT_REF CLOUDFLARE_ACCOUNT_ID
+```
+
+The script expects the exact staging Worker hostname, dedicated project reference and chosen Cloudflare account ID. It verifies the page and API return a Cloudflare Access login challenge, checks the existing Worker and secret names, and sends only SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SERVICE_ROLE_KEY and APP_ORIGIN through Wrangler's bulk secret stdin. The HTTPS staging origin replaces the local development origin in the remote secret configuration; local settings are untouched. No secret values are printed or copied to a new file. It verifies the installed secret names and rechecks Access, but does not verify an authenticated remote database session. It refuses unexpected pre-existing secrets, such as Brevo, and does not update DNS, routes or deployment triggers. Do not rerun the private infrastructure bootstrap after enabling the staging URL.
+
+Sign in through Cloudflare Access on the staging URL and open `/api/config`; expect `configured: true` and `turnstileSiteKey: null`. Test with fictional subscriptions only. In the dedicated Supabase staging Auth URL configuration, set the Site URL to the protected HTTPS stage origin and allow only the exact staging origin and localhost development origin as needed. Configure and verify real email delivery and CAPTCHA later; they are not part of this bootstrap. Do not use customer accounts or real financial data until the production launch checks are complete.
+
 ## Deployment checklist
 - Create separate Worker environments/projects or use separate accounts for staging and production. Use a distinct queue namespace for each; the supplied config names the production queues.
 - Create Cloudflare Queues `payfence-renewals` and `payfence-renewals-dead` with `npx wrangler queues create <name>` after choosing the account. The cron runs every 15 minutes. Create a dead-letter queue review/alert before launch.
