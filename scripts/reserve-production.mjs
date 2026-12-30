@@ -18,8 +18,8 @@ const demand=(ok,message)=>{if(!ok)throw Error(message);};
 
 export function reservationArgs(args){
  const [mode,account]=args;
- demand(args.length===2&&['--check','--confirm-private-production-reservation'].includes(mode)&&validId(account),'Usage: npm run reserve:production -- --check CLOUDFLARE_ACCOUNT_ID (read-only), or --confirm-private-production-reservation CLOUDFLARE_ACCOUNT_ID');
- return {account,create:mode!=='--check'};
+ demand(args.length===2&&['--check','--confirm-private-production-reservation','--resume-private-production-reservation'].includes(mode)&&validId(account),'Usage: npm run reserve:production -- --check CLOUDFLARE_ACCOUNT_ID (read-only), or --confirm-private-production-reservation CLOUDFLARE_ACCOUNT_ID, or --resume-private-production-reservation CLOUDFLARE_ACCOUNT_ID');
+ return {account,create:mode!=='--check',...(mode==='--resume-private-production-reservation'?{resume:true}:{})};
 }
 
 export function parseCredential(output){
@@ -65,6 +65,7 @@ function requestLabel(path,method){
  if(path==='/workers/workers'&&method==='POST')return 'create Worker';
  if(path==='/queues'&&method==='POST')return 'create queue';
  if(path.startsWith('/workers/workers/'))return 'verify reserved Worker';
+ if(path.startsWith('/queues/'))return 'verify reserved queue';
  return path.startsWith('/workers/workers?')?'Worker inventory':'queue inventory';
 }
 export function makeApi(account,token,request=fetch,{delay=ms=>new Promise(r=>setTimeout(r,ms)),log=console.log}={}){
@@ -72,7 +73,7 @@ export function makeApi(account,token,request=fetch,{delay=ms=>new Promise(r=>se
  const base='https://api.cloudflare.com/client/v4/accounts/'+account;
  return async (path,body)=>{
   // Only the documented account-scoped resource endpoints are reachable.
-  demand(/^\/(?:workers\/workers(?:\/[a-f0-9]{32})?|queues)(?:\?page=\d+&per_page=100)?$/.test(path)||path==='','Unexpected Cloudflare API path.');
+  demand(/^\/(?:workers\/workers(?:\/[a-f0-9]{32})?|queues(?:\/[a-f0-9]{32})?)(?:\?page=\d+&per_page=100)?$/.test(path)||path==='','Unexpected Cloudflare API path.');
   demand(body===undefined||path==='/workers/workers'||path==='/queues','Unexpected Cloudflare write.');
   const method=body===undefined?'GET':'POST';
   const read=method==='GET', label=requestLabel(path,method), attempts=read?3:1;
@@ -124,7 +125,7 @@ export async function completeList(api,path){
   if(total===undefined)total=i.total_count;
   demand(total===i.total_count,'Cloudflare inventory changed during listing. Stopped.');
   for(const x of result){
-   const id=path==='/queues'?x?.queue_id:x?.id;
+   const id=path==='/queues'?queueId(x):x?.id;
    const name=path==='/queues'?x?.queue_name:x?.name;
    demand(validId(id)&&typeof name==='string'&&!seen.has(id),'Unexpected or duplicate resource identity. Stopped.');
    seen.add(id);all.push(x);
@@ -143,12 +144,31 @@ export function assertDormantWorker(w,id){
   !w.logpush&&(!w.tail_consumers||Array.isArray(w.tail_consumers)&&w.tail_consumers.length===0),
   'Production Worker is not a verified unused private reservation. Stop and inspect it.');
 }
+// The list/create API uses queue_id; the single-resource GET may use id.
+// Refuse conflicting identifiers and never use names as a direct endpoint ID.
+function queueId(q){
+ const value=q?.queue_id??q?.id;
+ return validId(value)&&(q.queue_id===undefined||q.queue_id===value)&&(q.id===undefined||q.id===value)?value:null;
+}
+const countLabel=n=>Number.isSafeInteger(n)&&n>=0?String(n):'unknown';
+function queueState(q){
+ const paused=q?.settings?.delivery_paused;
+ return 'paused='+(typeof paused==='boolean'?String(paused):'unknown')+', producers='+countLabel(q?.producers_total_count)+', consumers='+countLabel(q?.consumers_total_count);
+}
 export function assertPausedQueue(q,name,id){
- demand(q?.queue_name===name&&validId(q.queue_id)&&(!id||q.queue_id===id)&&q.settings?.delivery_paused===true&&
+ demand(q?.queue_name===name&&queueId(q)&&(!id||queueId(q)===id)&&q.settings?.delivery_paused===true&&
   q.producers_total_count===0&&q.consumers_total_count===0&&
-  (!q.producers||Array.isArray(q.producers)&&q.producers.length===0)&&
-  (!q.consumers||Array.isArray(q.consumers)&&q.consumers.length===0),
-  'Queue '+name+' is not a verified paused, unbound reservation.');
+  (q.producers===undefined||Array.isArray(q.producers)&&q.producers.length===0)&&
+  (q.consumers===undefined||Array.isArray(q.consumers)&&q.consumers.length===0),
+  'Queue '+name+' is not a verified paused, unbound reservation ('+queueState(q)+'). Stop and inspect; no existing resources were modified.');
+}
+async function verifyQueue(api,q,name,log){
+ const id=queueId(q);
+ demand(id&&q.queue_name===name,'Queue identity could not be verified for '+name+'. Stop and inspect.');
+ const {result:details}=await api('/queues/'+id);
+ assertPausedQueue(details,name,id);
+ log('PASS Queue '+name+' ('+queueState(details)+')');
+ return id;
 }
 const one=(items,key,name)=>{const hits=items.filter(x=>x[key]===name);demand(hits.length<=1,'Duplicate named resource. Stopped.');return hits[0];};
 
@@ -160,7 +180,7 @@ async function inventory(api,account){
  const stage=one(workers,'name','payfence-staging');
  const stageQueues=stagingQueueNames.map(name=>one(queues,'queue_name',name));
  demand(stage&&stageQueues.every(Boolean),'Expected staging Worker and both staging queues not found; refusing another account.');
- return {workers,queues,stageIds:[stage.id,...stageQueues.map(q=>q.queue_id)],worker:one(workers,'name',workerName),productionQueues:queueNames.map(name=>one(queues,'queue_name',name))};
+ return {workers,queues,stageIds:[stage.id,...stageQueues.map(queueId)],worker:one(workers,'name',workerName),productionQueues:queueNames.map(name=>one(queues,'queue_name',name))};
 }
 
 export async function reserveProduction(api,target,log=console.log){
@@ -168,37 +188,62 @@ export async function reserveProduction(api,target,log=console.log){
  const before=await inventory(api,target.account);
  log('PASS Specified Cloudflare account and existing staging resource identities verified');
  const present=Number(!!before.worker)+before.productionQueues.filter(Boolean).length;
- if(!target.create){
-  if(present===0){log('PASS All three production names are available; no resources created.');return 'available';}
-  demand(present===3,'Partial production reservation detected. Inspect the dashboard; no resources changed.');
-  assertDormantWorker(before.worker);
-  before.productionQueues.forEach((q,i)=>assertPausedQueue(q,queueNames[i]));
+ if(!target.create&&present===0){log('PASS All three production names are available; no resources created.');return 'available';}
+ if(target.create&&!target.resume)demand(present===0,'Production name already exists. No resources created or modified. Use --check, then inspect the dashboard.');
+ if(!target.create||target.resume){
+  log('CHECK Worker '+workerName+': '+(before.worker?'present':'missing'));
+  before.productionQueues.forEach((q,i)=>log('CHECK Queue '+queueNames[i]+': '+(q?'present ('+queueState(q)+')':'missing')));
+  demand(before.worker,'Partial production reservation detected without the tagged private Worker. Stop and inspect; no writes performed.');
+  const {result:details}=await api('/workers/workers/'+before.worker.id);
+  assertDormantWorker(details,before.worker.id);
+  log('PASS Existing tagged, undeployed Worker verified; public URLs disabled');
+ }
+ const created=[];
+ for(let i=0;i<queueNames.length;i++){
+  const q=before.productionQueues[i];
+  if(q)created[i]=await verifyQueue(api,q,queueNames[i],log);
+ }
+ if(present===3){
   log('PASS Private undeployed Worker and two paused, unbound queues verified. No resources changed.');
   return 'reserved';
  }
- demand(present===0,'Production name already exists. No resources created or modified. Use --check, then inspect the dashboard.');
- // Current Free plan includes 10,000 queues; never request an overage or upgrade.
- demand(before.queues.length+2<=10000,'Not enough room within the included queue count. No resources created.');
- log('START Creation of empty production Worker; writes will never be retried automatically.');
- const {result:w}=await api('/workers/workers',{
-  name:workerName,subdomain:{enabled:false,previews_enabled:false},tags:[tag],
-  logpush:false,observability:{enabled:true,redact_query_string:true,logs:{enabled:true,invocation_logs:false,head_sampling_rate:1},traces:{enabled:false}}
- });
- demand(validId(w?.id)&&w.name===workerName,'Worker creation response ambiguous. Stop and inspect the dashboard.');
- const {result:verifiedWorker}=await api('/workers/workers/'+w.id);
- assertDormantWorker(verifiedWorker,w.id);
- log('PASS New un-deployed production Worker; workers.dev and preview URLs disabled');
- const created=[];
- for(const name of queueNames){
+ if(!target.create)throw Error('Partial production reservation detected. Existing resources verified safe. Run --resume-private-production-reservation to create only missing queues. No resources changed.');
+ // Never request an overage or upgrade; count only missing queue records.
+ demand(before.queues.length+queueNames.length-before.productionQueues.filter(Boolean).length<=10000,'Not enough room within the included queue count. No resources created.');
+ let workerId=before.worker?.id;
+ if(!target.resume){
+  log('START Creation of empty production Worker; writes will never be retried automatically.');
+  const {result:w}=await api('/workers/workers',{
+   name:workerName,subdomain:{enabled:false,previews_enabled:false},tags:[tag],
+   logpush:false,observability:{enabled:true,redact_query_string:true,logs:{enabled:true,invocation_logs:false,head_sampling_rate:1},traces:{enabled:false}}
+  });
+  demand(validId(w?.id)&&w.name===workerName,'Worker creation response ambiguous. Stop and inspect the dashboard.');
+  workerId=w.id;
+  const {result:verifiedWorker}=await api('/workers/workers/'+workerId);
+  assertDormantWorker(verifiedWorker,workerId);
+  log('PASS New un-deployed production Worker; workers.dev and preview URLs disabled');
+ }else log('START Resume: only missing queues will be created. Existing resources will not be modified.');
+ for(let i=0;i<queueNames.length;i++){
+  const name=queueNames[i];
+  if(created[i])continue;
   const {result:q}=await api('/queues',{queue_name:name,settings:{delivery_paused:true}});
-  assertPausedQueue(q,name);
-  created.push(q.queue_id);
+  // POST response fields are optional. Read the new queue independently;
+  // if the response omits its ID, discover the previously absent name.
+  demand(!q?.queue_name||q.queue_name===name,'Queue creation response name mismatch. Stop and inspect.');
+  const responseId=queueId(q);
+  demand(!(q?.queue_id!==undefined||q?.id!==undefined)||responseId,'Queue creation response identity ambiguous. Stop and inspect.');
+  const identity=responseId?{queue_id:responseId,queue_name:name}:one(await completeList(api,'/queues'),'queue_name',name);
+  demand(identity,'Queue creation not confirmed by inventory. Stop and inspect with --check.');
+  created[i]=await verifyQueue(api,identity,name,log);
   log('PASS Created paused, unbound queue: '+name);
  }
  const after=await inventory(api,target.account);
  demand(JSON.stringify(after.stageIds)===JSON.stringify(before.stageIds),'Staging resource identities changed; inspect dashboard.');
- assertDormantWorker(after.worker,w.id);
- after.productionQueues.forEach((q,i)=>assertPausedQueue(q,queueNames[i],created[i]));
+ assertDormantWorker(after.worker,workerId);
+ for(let i=0;i<queueNames.length;i++){
+  demand(queueId(after.productionQueues[i])===created[i],'Queue reservation identity changed. Stop and inspect.');
+  await verifyQueue(api,after.productionQueues[i],queueNames[i],log);
+ }
  log('PASS All production reservations reverified; staging resource identities unchanged.');
  log('No deployment, routes, credentials, queue messages, consumers, cron triggers or billing changes requested. Public launch remains locked.');
  return 'reserved';

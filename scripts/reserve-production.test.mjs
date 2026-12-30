@@ -5,7 +5,7 @@ const id=n=>n.toString(16).padStart(32,'0');
 const account=id(1), target={account,create:true}, silent=()=>{};
 const worker=(name='payfence',n=4)=>({id:id(n),name,deployed_on:null,subdomain:{enabled:false,previews_enabled:false},tags:['payfence-private-reservation-v1'],references:{domains:[],queues:[],workers:[]},logpush:false,tail_consumers:[]});
 const queue=(queue_name,n)=>({queue_name,queue_id:id(n),settings:{delivery_paused:true},producers_total_count:0,consumers_total_count:0,producers:[],consumers:[]});
-function fake({initialWorker=[],initialQueue=[],change,failAt}={}){
+function fake({initialWorker=[],initialQueue=[],change,failAt,queueCreateResult,queueDetails}={}){
  let workers=[worker('payfence-staging',2),...initialWorker],queues=[queue('payfence-staging-renewals-dead',3),queue('payfence-staging-renewals',5),...initialQueue];
  const writes=[],reads=[];
  const api=async(path,body)=>{
@@ -21,11 +21,15 @@ function fake({initialWorker=[],initialQueue=[],change,failAt}={}){
     workers.push(worker());return {result:worker()};
    }
    assert.equal(path,'/queues');assert.deepEqual(body.settings,{delivery_paused:true});
-   const q=queue(body.queue_name,10+writes.length);queues.push(q);return {result:q};
+   const q=queue(body.queue_name,10+writes.length);queues.push(q);return {result:queueCreateResult?queueCreateResult(structuredClone(q)):q};
   }
   reads.push(path);
   if(path==='')return {result:{id:account}};
-  if(path==='/workers/workers/'+id(4))return {result:worker()};
+  if(path==='/workers/workers/'+id(4))return {result:structuredClone(workers.find(w=>w.id===id(4)))};
+  if(/^\/queues\/[a-f0-9]{32}$/.test(path)){
+   const q=structuredClone(queues.find(q=>q.queue_id===path.split('/').at(-1)));
+   return {result:queueDetails?queueDetails(q):q};
+  }
   const all=path.startsWith('/workers/workers?')?workers:queues;
   const page=Number(new URLSearchParams(path.split('?')[1]).get('page'));
   const res={result:structuredClone(all.slice((page-1)*100,page*100)),result_info:{page,per_page:100,total_count:all.length}};
@@ -36,6 +40,7 @@ function fake({initialWorker=[],initialQueue=[],change,failAt}={}){
 test('explicit account and mode required; no default create or deployment mode',()=>{
  assert.deepEqual(reservationArgs(['--check',account]),{account,create:false});
  assert.deepEqual(reservationArgs(['--confirm-private-production-reservation',account]),target);
+ assert.deepEqual(reservationArgs(['--resume-private-production-reservation',account]),{...target,resume:true});
  for(const args of [[],['--deploy',account],['--check','other'],['--check',account,'--yes']])assert.throws(()=>reservationArgs(args),/Usage/);
 });
 test('credential parser accepts scoped tokens and rejects global keys or malformed output without exposing contents',()=>{
@@ -52,6 +57,7 @@ test('API restricts destinations and methods, refuses redirects and hides provid
  });
  await assert.rejects(api('https://other.example'),/Unexpected/);
  await assert.rejects(api('',{name:'x'}),/Unexpected/);
+ await assert.rejects(api('/queues/'+id(4),{settings:{delivery_paused:true}}),/Unexpected/);
  await assert.rejects(api('/queues'),e=>/HTTP 403 codes 10000/.test(e.message)&&!e.message.includes(token));
  assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.cloudflare.com/client/v4/accounts/'+account+'/queues');
  assert.equal(calls[0].options.redirect,'error');assert.equal(calls[0].options.method,'GET');
@@ -150,4 +156,46 @@ test('read body stream failures retry only recognized transient conditions',asyn
   n++;return {ok:true,status:200,json:async()=>{if(n===1)throw {cause:{code:'UND_ERR_SOCKET'}};return {success:true,result:[]}}};
  },{delay:async()=>{},log:silent});
  assert.deepEqual((await api('/queues')).result,[]);assert.equal(n,2);
+});
+
+const resume={...target,resume:true};
+test('sparse queue creation responses are independently verified, including GET id alias',async()=>{
+ for(const response of [q=>({queue_id:q.queue_id}),q=>({}),q=>({id:q.queue_id})]){
+  const f=fake({queueCreateResult:response,queueDetails:q=>{q.id=q.queue_id;delete q.queue_id;return q;}});
+  assert.equal(await reserveProduction(f.api,target,silent),'reserved');
+  assert.equal(f.writes.length,3);
+  assert.ok(f.reads.includes('/queues/'+id(12)));
+ }
+});
+test('read-only check identifies safe partial reservation; resume creates only missing queue',async()=>{
+ const f=fake({initialWorker:[worker()],initialQueue:[queue('payfence-renewals-dead',7)]});const logs=[];
+ await assert.rejects(reserveProduction(f.api,{...target,create:false},x=>logs.push(x)),/Existing resources verified safe/);
+ assert.ok(logs.some(x=>x.includes('payfence-renewals: missing')));assert.equal(f.writes.length,0);
+ assert.equal(await reserveProduction(f.api,resume,silent),'reserved');
+ assert.deepEqual(f.writes.map(x=>[x.path,x.body.queue_name]),[['/queues','payfence-renewals']]);
+ assert.equal(await reserveProduction(f.api,resume,silent),'reserved');assert.equal(f.writes.length,1);
+});
+test('resume from tagged Worker with no queues creates two; without reservation tag or Worker never writes',async()=>{
+ const f=fake({initialWorker:[worker()]});assert.equal(await reserveProduction(f.api,resume,silent),'reserved');
+ assert.deepEqual(f.writes.map(x=>x.body.queue_name),['payfence-renewals-dead','payfence-renewals']);
+ const wrong=worker();wrong.tags=[];
+ for(const options of [{},{initialWorker:[wrong]},{initialQueue:[queue('payfence-renewals-dead',7)]}]){
+  const f=fake(options);await assert.rejects(reserveProduction(f.api,resume,silent),/Partial|not a verified/);assert.equal(f.writes.length,0);
+ }
+});
+test('resume refuses unpaused, connected, missing metadata or conflicting queue IDs without any writes',async()=>{
+ for(const mutate of [q=>q.settings.delivery_paused=false,q=>q.producers_total_count=1,q=>delete q.consumers_total_count,q=>q.id=id(999),q=>q.consumers=[{}],q=>q.producers=null]){
+  const f=fake({initialWorker:[worker()],initialQueue:[queue('payfence-renewals-dead',7)],queueDetails:q=>{mutate(q);return q;}});
+  await assert.rejects(reserveProduction(f.api,resume,silent),/not a verified paused, unbound reservation/);assert.equal(f.writes.length,0);
+ }
+});
+test('sparse POST is never retried and unsafe GET stops before second queue creation',async()=>{
+ const f=fake({queueCreateResult:q=>({queue_id:q.queue_id}),queueDetails:q=>{q.settings.delivery_paused=false;return q;}});
+ await assert.rejects(reserveProduction(f.api,target,silent),/paused=false, producers=0, consumers=0/);
+ assert.equal(f.writes.length,2);
+ await assert.rejects(reserveProduction(f.api,resume,silent),/paused=false/);assert.equal(f.writes.length,2);
+});
+test('a mismatched queue GET identity cannot be resumed or adopted',async()=>{
+ const f=fake({initialWorker:[worker()],initialQueue:[queue('payfence-renewals-dead',7)],queueDetails:q=>({...q,queue_id:id(99)})});
+ await assert.rejects(reserveProduction(f.api,resume,silent),/not a verified/);assert.equal(f.writes.length,0);
 });
