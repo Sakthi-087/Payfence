@@ -135,8 +135,10 @@ async function main(){
       const result=await admin.auth.admin.generateLink({type:'signup',email:account.email,password:account.password});
       if(result.data?.user?.id)ids.push(result.data.user.id);
       verify(!result.error&&!!result.data?.properties?.hashed_token,'Created a synthetic signup link without sending email');
-      const response=await status('auth/confirm?'+new URLSearchParams({type:'email',token_hash:result.data.properties.hashed_token}),'GET',undefined,302,'Hosted account confirmation');
-      verify(response.headers().location===target.origin+'/','Confirmation redirects to protected staging');
+      const preview=await status('auth/confirm?'+new URLSearchParams({type:'email',token_hash:result.data.properties.hashed_token}),'GET',undefined,200,'Hosted confirmation page');
+      verify(!preview.headersArray().some(h=>h.name.toLowerCase()==='set-cookie'&&/^pf_(access|refresh)=/i.test(h.value)),'Link preview establishes no PayFence session');
+      const response=await status('auth/confirm','POST',{type:'email',token_hash:result.data.properties.hashed_token,email:account.email},303,'Hosted account confirmation');
+      verify(response.headers().location===target.origin+'/?auth=confirmed','Confirmation redirects to protected staging');
       const cookies=response.headersArray().filter(x=>x.name.toLowerCase()==='set-cookie').map(x=>x.value);
       verify(cookies.length>=2&&cookies.every(x=>/HttpOnly/i.test(x)&&/Secure/i.test(x)&&/SameSite=Lax/i.test(x)&&/Path=\/api/i.test(x)),'Real HTTPS session cookies are secure');
       await session(account.email);
@@ -250,7 +252,8 @@ async function main(){
     await logout();
     const recovery=await admin.auth.admin.generateLink({type:'recovery',email:accounts[0].email});
     verify(!recovery.error&&!!recovery.data?.properties?.hashed_token,'Generated recovery link without email');
-    const confirmed=await status('auth/confirm?'+new URLSearchParams({type:'recovery',token_hash:recovery.data.properties.hashed_token}),'GET',undefined,302,'Hosted recovery confirmation');
+    await status('auth/confirm?'+new URLSearchParams({type:'recovery',token_hash:recovery.data.properties.hashed_token}),'GET',undefined,200,'Hosted recovery confirmation page');
+    const confirmed=await status('auth/confirm','POST',{type:'recovery',token_hash:recovery.data.properties.hashed_token,email:accounts[0].email},303,'Hosted recovery confirmation');
     verify(confirmed.headers().location===target.origin+'/?auth=recovery','Recovery redirects to correct staging page');
     await page.goto(target.origin+'/?auth=recovery',{waitUntil:'domcontentloaded'});
     await expect(page.getByRole('heading',{name:'Choose a new password'})).toBeVisible();

@@ -88,8 +88,10 @@ async function privacySmoke(target,token,admin){
   const result=await admin.auth.admin.generateLink({type:'signup',email:account.email,password:account.password});
   account.id=result.data?.user?.id;
   verify(!result.error&&!!account.id&&!!result.data?.properties?.hashed_token,'Generated disposable signup link without sending email');
-  const confirmation=await api('/api/auth/confirm?'+new URLSearchParams({type:'email',token_hash:result.data.properties.hashed_token}));
-  verify(confirmation.status()===302&&confirmation.headers().location===target.origin+'/','Confirmed disposable account via hosted Worker');
+  const preview=await api('/api/auth/confirm?'+new URLSearchParams({type:'email',token_hash:result.data.properties.hashed_token}));
+  verify(preview.status()===200&&!preview.headersArray().some(h=>h.name.toLowerCase()==='set-cookie'&&/^pf_(access|refresh)=/i.test(h.value)),'Opening link establishes no PayFence session');
+  const confirmation=await api('/api/auth/confirm','POST',{type:'email',token_hash:result.data.properties.hashed_token,email:account.email});
+  verify(confirmation.status()===303&&confirmation.headers().location===target.origin+'/?auth=confirmed','Confirmed disposable account via hosted Worker');
   const cookies=confirmation.headersArray().filter(h=>h.name.toLowerCase()==='set-cookie'&&/^pf_(access|refresh)=/i.test(h.value));
   verify(cookies.length===2&&cookies.every(h=>/HttpOnly/i.test(h.value)&&/Secure/i.test(h.value)&&/SameSite=Lax/i.test(h.value)),'Hosted application issued secure session cookies');
   const session=await api('/api/session');

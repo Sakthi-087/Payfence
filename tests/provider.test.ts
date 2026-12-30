@@ -50,8 +50,15 @@ describe('Worker auth against simulated Supabase responses',()=>{
  });
  it('validates recovery links and uses a token hash without exposing it in redirect',async()=>{
   const calls=mockProvider(()=>json(session));
-  const response=await request('auth/confirm?token_hash=sample-hash&type=recovery');
-  expect(response.status).toBe(302);
+  const preview=await request('auth/confirm?token_hash=sample-hash&type=recovery');
+  expect(preview.status).toBe(200);expect(preview.headers.getSetCookie()).toHaveLength(0);
+  expect(preview.headers.get('Cache-Control')).toBe('no-store');
+  expect(preview.headers.get('Referrer-Policy')).toBe('strict-origin');
+  expect(preview.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
+  expect(await preview.text()).toContain('name="email"');
+  expect(calls).toHaveLength(0);
+  const response=await request('auth/confirm','POST',{token_hash:'sample-hash',type:'recovery',email:user.email});
+  expect(response.status).toBe(303);
   expect(response.headers.get('location')).toBe(env.APP_ORIGIN+'/?auth=recovery');
   expect(calls[0].body).toMatchObject({token_hash:'sample-hash',type:'recovery'});
   const invalid=await request('auth/confirm?token_hash=sample-hash&type=unsupported');
@@ -256,8 +263,8 @@ describe('production authentication failure boundaries',()=>{
  });
  it('preserves an email-link outage as unavailable, not an invalid link',async()=>{
   mockProvider(()=>json({code:'request_timeout',message:'Confidential provider information'},400));
-  const r=await request('auth/confirm?token_hash=synthetic-secret&type=recovery');
-  expect(r.status).toBe(302);
+  const r=await request('auth/confirm','POST',{token_hash:'synthetic-secret',type:'recovery',email:user.email});
+  expect(r.status).toBe(303);
   expect(r.headers.get('location')).toBe(env.APP_ORIGIN+'/?auth=unavailable');
   expect(r.headers.getSetCookie()).toHaveLength(0);
  });
@@ -389,5 +396,36 @@ describe('privacy export and stale account guard',()=>{
   const response=await worker.fetch(new Request(env.APP_ORIGIN+'/api/'+path,{method,headers:{Origin:env.APP_ORIGIN!,Cookie:'pf_access=test-access','X-PayFence-Account':encodeURIComponent('different@example.com')}}),env,ctx);
   expect(response.status).toBe(409);expect(await response.json()).toMatchObject({code:'account_changed'});
   expect(calls).toHaveLength(1);expect(calls[0].url).toContain('/auth/v1/user');
+ });
+});
+
+describe('email confirmation session binding',()=>{
+ it('rejects cross-origin submission before contacting the provider',async()=>{
+  const calls=mockProvider(()=>json(session));
+  const form=new URLSearchParams({type:'email',token_hash:'sample-hash',email:user.email});
+  const r=await worker.fetch(new Request(env.APP_ORIGIN+'/api/auth/confirm',{method:'POST',headers:{Origin:'https://other.test'},body:form}),env,ctx);
+  expect(r.status).toBe(403);expect(r.headers.getSetCookie()).toHaveLength(0);expect(calls).toHaveLength(0);
+ });
+ it('accepts a native same-origin form with matching email and a clean redirect',async()=>{
+  const calls=mockProvider(()=>json(session));
+  const form=new URLSearchParams({type:'email',token_hash:'sample-hash',email:user.email.toUpperCase()});
+  const r=await worker.fetch(new Request(env.APP_ORIGIN+'/api/auth/confirm',{method:'POST',headers:{Origin:env.APP_ORIGIN!},body:form}),env,ctx);
+  expect(r.status).toBe(303);expect(r.headers.get('location')).toBe(env.APP_ORIGIN+'/?auth=confirmed');
+  expect(r.headers.getSetCookie()).toHaveLength(2);expect(calls).toHaveLength(1);
+ });
+ it('does not set or clear the browser cookies if the one-time link belongs to another email',async()=>{
+  const calls=mockProvider(c=>c.url.includes('/logout')?new Response(null,{status:204}):json(session));
+  const r=await request('auth/confirm','POST',{type:'email',token_hash:'sample-hash',email:'different@example.com'},'pf_access=existing');
+  expect(r.status).toBe(303);expect(r.headers.get('location')).toBe(env.APP_ORIGIN+'/?auth=invalid');
+  expect(r.headers.getSetCookie()).toHaveLength(0);
+  expect(calls).toHaveLength(2);expect(calls[1].url).toContain('/logout?scope=local');
+ });
+ it('rejects missing email, markup in tokens and unsupported link types without consuming them',async()=>{
+  const calls=mockProvider(()=>json(session));
+  for(const body of [{type:'email',token_hash:'sample-hash'},{type:'email',token_hash:'"><script>alert(1)</script>',email:user.email},{type:'unsupported',token_hash:'sample-hash',email:user.email}]){
+   const r=await request('auth/confirm','POST',body);expect(r.headers.get('location')).toBe(env.APP_ORIGIN+'/?auth=invalid');expect(r.headers.getSetCookie()).toHaveLength(0);
+  }
+  const get=await request('auth/confirm?type=email&token_hash=%22%3E%3Cscript%3E');
+  expect(get.status).toBe(302);expect(calls).toHaveLength(0);
  });
 });

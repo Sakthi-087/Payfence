@@ -6,6 +6,7 @@ import {z} from 'zod';
 import {subscriptionSchema,preferencesSchema,accountExportSchema,defaultPrefs, fingerprint,currencies,isoDate} from '../shared/domain';
 import {configured,reminderDeliveryConfigured,renewalDeliveryPaused,validBrevoMode,validOrigin,userClient,adminClient,toRow,fromRow,type Env} from './db';
 import type {Session} from '@supabase/supabase-js';
+import {emailLink,emailConfirmation,confirmationHeaders,confirmationPage} from './confirmation';
 type Bindings={Bindings:Env;Variables:{token:string;userId:string;email:string}};
 type C=Context<Bindings>;
 const app=new Hono<Bindings>();
@@ -65,13 +66,33 @@ app.post('/api/auth/forgot',async c=>{
  if(error&&(isRateLimited(error)||isTemporary(error)))return providerUnavailable(c,error);
  return c.json({message:'If an account exists, a reset email will arrive shortly.'});
 });
-app.get('/api/auth/confirm',async c=>{
- const token_hash=c.req.query('token_hash'),type=c.req.query('type');
- if(!token_hash||token_hash.length>1024||!['email','signup','recovery'].includes(type||''))return c.redirect(origin(c)+'/?auth=invalid');
- const {data,error}=await userClient(c.env).auth.verifyOtp({token_hash,type:type as 'email'|'signup'|'recovery'});
- if(error&&(isRateLimited(error)||isTemporary(error)))return c.redirect(origin(c)+'/?auth=unavailable');
- if(error||!data.session||!data.user?.email_confirmed_at||!data.user.email)return c.redirect(origin(c)+'/?auth=invalid');
- cookies(c,data.session);return c.redirect(origin(c)+(type==='recovery'?'/?auth=recovery':'/'));
+app.get('/api/auth/confirm',c=>{
+ const link=emailLink.safeParse({token_hash:c.req.query('token_hash'),type:c.req.query('type')});
+ if(!link.success)return c.redirect(origin(c)+'/?auth=invalid');
+ // GET must never consume a one-time link or establish a browser session.
+ // Mail scanners, previews, and cross-origin navigation can all issue GETs.
+ return new Response(confirmationPage(link.data),{headers:confirmationHeaders});
+});
+app.post('/api/auth/confirm',async c=>{
+ const contentType=c.req.header('Content-Type')?.split(';')[0].trim().toLowerCase();
+ let body:unknown=null;
+ if(contentType==='application/x-www-form-urlencoded'){
+  const form=new URLSearchParams(await c.req.text());
+  if([...form.keys()].length===3&&['token_hash','type','email'].every(key=>form.getAll(key).length===1))body=Object.fromEntries(form);
+ }else if(contentType==='application/json')body=await c.req.json().catch(()=>null);
+ const x=emailConfirmation.safeParse(body);
+ if(!x.success)return c.redirect(origin(c)+'/?auth=invalid',303);
+ const {data,error}=await userClient(c.env).auth.verifyOtp({token_hash:x.data.token_hash,type:x.data.type});
+ if(error&&(isRateLimited(error)||isTemporary(error)))return c.redirect(origin(c)+'/?auth=unavailable',303);
+ if(error||!data.session||!data.user?.email_confirmed_at||!data.user.email)return c.redirect(origin(c)+'/?auth=invalid',303);
+ // A valid link for somebody else's account is not permission to replace the
+ // browser session. Revoke the newly created, undisclosed session best effort.
+ if(data.user.email.toLowerCase()!==x.data.email.toLowerCase()){
+  try{const result=await userClient(c.env,data.session.access_token).auth.admin.signOut(data.session.access_token,'local');if(result.error)throw Error();}
+  catch{console.warn({event:'payfence_confirmation_revocation_unconfirmed'});}
+  return c.redirect(origin(c)+'/?auth=invalid',303);
+ }
+ cookies(c,data.session);return c.redirect(origin(c)+(x.data.type==='recovery'?'/?auth=recovery':'/?auth=confirmed'),303);
 });
 app.post('/api/auth/refresh',async c=>{
  const refresh_token=getCookie(c,'pf_refresh');if(!refresh_token)return c.json({error:'Sign in to continue.'},401);

@@ -8,7 +8,7 @@ import {InstallProvider} from './components/InstallApp';
 import {brand} from './components/Brand';
 import {PolicyLinks} from './components/PolicyLinks';
 import {api,service,ApiError,type Config} from './client';
-import {bindAccount,invalidateSession,observeSessionChanges} from './session-boundary';
+import {bindAccount,invalidateSession,observeSessionChanges,publishSessionChange} from './session-boundary';
 import './style.css';
 const qc=new QueryClient({defaultOptions:{queries:{retry:false,refetchOnWindowFocus:false}}});
 const Workspace=lazy(()=>import('./Workspace'));
@@ -113,7 +113,17 @@ function App(){
     }
     // Publish configuration and session together so returning users never see a
     // spurious sign-in screen while the initial cookie check is still pending.
-    if(active){if(recovery&&!account){setRecovery(false);history.replaceState({},'',location.pathname+'?auth=invalid');}bindAccount(account);setEmail(account);setConfig(cfg);}
+    if(active){
+     const flow=new URLSearchParams(location.search).get('auth');
+     if(account&&(flow==='confirmed'||flow==='recovery')){
+      // A link confirmation uses a native form rather than the client API.
+      // Notify other tabs only once the newly issued session is validated.
+      publishSessionChange();
+      if(flow==='confirmed')history.replaceState({},'',location.pathname);
+     }
+     if((recovery||flow==='confirmed')&&!account){setRecovery(false);history.replaceState({},'',location.pathname+'?auth=invalid');}
+     bindAccount(account);setEmail(account);setConfig(cfg);
+    }
    }catch{if(active)setBootFailed(true);}
   })();
   return()=>{active=false;};

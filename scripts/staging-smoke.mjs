@@ -68,8 +68,10 @@ async function main(){
       if(result.data?.user?.id)ids.push(result.data.user.id);
       const link=noError(result,'Generated disposable signup link');
       check(!!link.properties?.hashed_token,'Token hash available');
-      const confirmation=await request(sessions[i],'auth/confirm?'+new URLSearchParams({type:'email',token_hash:link.properties.hashed_token}));
-      check(confirmation.status===302&&confirmation.headers.get('location')===env.APP_ORIGIN+'/','Confirmed account via real Worker');
+      const preview=await request(sessions[i],'auth/confirm?'+new URLSearchParams({type:'email',token_hash:link.properties.hashed_token}));
+      check(preview.status===200&&preview.headers.getSetCookie().length===0,'Opening signup link does not establish a session');
+      const confirmation=await request(sessions[i],'auth/confirm','POST',{type:'email',token_hash:link.properties.hashed_token,email:accounts[i].email});
+      check(confirmation.status===303&&confirmation.headers.get('location')===env.APP_ORIGIN+'/?auth=confirmed','Confirmed account via real Worker');
       const setCookies=confirmation.headers.getSetCookie();
       check(setCookies.length>=2&&setCookies.every(v=>/HttpOnly/i.test(v)&&/Secure/i.test(v)&&/SameSite=Lax/i.test(v)),'HttpOnly, Secure and SameSite cookies');
       const r=await expectStatus(sessions[i],'session','GET',undefined,200,'Session authenticated');
@@ -118,8 +120,10 @@ async function main(){
     // Recover account A using a generated token, avoiding real email.
     const recovery=noError(await admin.auth.admin.generateLink({type:'recovery',email:accounts[0].email}),'Generated disposable recovery link');
     const recovering=new Map();
-    const confirmation=await request(recovering,'auth/confirm?'+new URLSearchParams({type:'recovery',token_hash:recovery.properties.hashed_token}));
-    check(confirmation.status===302&&confirmation.headers.get('location')===env.APP_ORIGIN+'/?auth=recovery','Recovery confirmation redirects correctly');
+    const preview=await request(recovering,'auth/confirm?'+new URLSearchParams({type:'recovery',token_hash:recovery.properties.hashed_token}));
+    check(preview.status===200&&preview.headers.getSetCookie().length===0,'Opening recovery link does not establish a session');
+    const confirmation=await request(recovering,'auth/confirm','POST',{type:'recovery',token_hash:recovery.properties.hashed_token,email:accounts[0].email});
+    check(confirmation.status===303&&confirmation.headers.get('location')===env.APP_ORIGIN+'/?auth=recovery','Recovery confirmation redirects correctly');
     await expectStatus(recovering,'auth/password','POST',{password:'Pf!'+randomBytes(24).toString('base64url')},200,'Recovery can change password');
     await expectStatus(recovering,'auth/logout','POST',undefined,200,'Sign out');
     check(!recovering.has('pf_access')&&!recovering.has('pf_refresh'),'Logout clears cookies');
