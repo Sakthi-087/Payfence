@@ -31,20 +31,36 @@
   - `payfence_api_error`: unexpected API error.
   - `payfence_logout_revocation_unconfirmed`: local cookies cleared, but provider session revocation could not be verified.
   - `payfence_renewal_disabled`: expected in email-disabled staging, unexpected in an enabled production reminder pipeline.
+  - `payfence_renewal_paused` and `payfence_renewal_queue_paused`: intentional delivery brake; valid deferred notifications are acknowledged without claiming the durable jobs.
+  - `payfence_renewal_heartbeat_failed`: a hosted invocation could not persist its private operational state; investigate independently of enqueue success.
   - `payfence_renewal_scheduled`: Cron executed; count is published messages, not unique new renewals.
   - `payfence_renewal_schedule_failed`: investigate immediately.
   - `payfence_renewal_queue`: acknowledged, retried and invalid counts; retried messages may enter DLQ after configured retries.
   - `payfence_renewal_review`: failed or uncertain provider outcome; never blindly resend.
-- After production provisioning, set alerts for schedule failure/missing successful schedule for 45 minutes, nonempty DLQ, repeated queue retries, sustained API 5xx and database outages. Test each alert with synthetic data. Alert wiring and retention are not configured by this repository.
-- In the correct project's SQL editor, run [renewal-health.sql](renewal-health.sql) (SELECT only). It reports queue state counts and stale jobs, no customer records. Investigate any overdue pending job (>30 min), stale sending (>20 min), failed/uncertain rows, and DLQ messages. Historical failed/uncertain counts may persist after review; track investigated counts and alert on increases. Accepted does not mean delivered.
+- After production provisioning, set alerts for schedule failure/missing successful schedule for 45 minutes, nonempty DLQ, repeated queue retries, sustained API 5xx and database outages. Test each alert with synthetic data. Alert wiring, notification recipients and retention are not configured by this repository. The operator snapshot and exit codes are available for a future independently scheduled monitor; do not expose the service key or a public readiness route to a monitoring service.
+- In the correct project's SQL editor, run [renewal-health.sql](renewal-health.sql) (SELECT only). It returns exactly one aggregate row with latest scheduled invocation state, age in seconds, number of published notifications, and queue-state counts; no customer records. NULL heartbeat means it has not yet been recorded, not success. Hosted invocation times, not completion times, determine freshness; older invocations cannot replace newer ones. Investigate any overdue pending job (>30 min), stale sending (>20 min), failed/uncertain rows, and DLQ messages. Historical failed/uncertain counts may persist after review; track investigated counts and alert on increases. Accepted does not mean delivered.
 - Do not change an ambiguous `sending` or `uncertain` row back to pending. Reconcile with provider acceptance/delivery evidence and preserve deduplication before any approved corrective action.
+
+## Emergency delivery pause and recovery
+
+The Worker treats the **presence** of `RENEWAL_DELIVERY_PAUSED` (even an empty or mistyped value) as a pause. This intentionally stops new queue publications, prevents claiming/sending queued reminders and refuses new email opt-ins while allowing opt-out. Valid queued notifications are acknowledged while their pending database outbox rows remain intact; malformed payloads still retry toward DLQ. No pending or uncertain row is deleted or reset by the pause. Previously running invocations may finish under the old configuration; this is not immediate cancellation of an in-flight provider request.
+
+For the **existing private staging Worker only**, after deploying this code, an authorized operator can use the following explicit guarded scope to rehearse the control:
+
+```bash
+npx wrangler secret put RENEWAL_DELIVERY_PAUSED --name payfence-staging --config wrangler.staging.jsonc
+```
+
+Enter `YES`, leave Access enabled, and use the read-only staging operator command with `--expect-paused` after the next scheduled invocation. Do not add email credentials to staging for this exercise. Before any future production use, test the equivalent production-only configuration and verify the correct active Worker version and queue consumers. Check current in-flight work and provider evidence, not only the config flag.
+
+Resume only after confirming the cause is contained, checking queue/DLQ and the private snapshot, and reviewing obsolete, failed, uncertain or stale sending rows. Delete **only** the pause binding from the intended Worker (`npx wrangler secret delete RENEWAL_DELIVERY_PAUSED --name payfence-staging --config wrangler.staging.jsonc` for the staging rehearsal); verify the active version and Access. The next enabled schedule republishes eligible pending jobs, while claim-time consent/date checks and terminal state deduplication prevent automatic resend of ambiguous outcomes. Old pending jobs may be cancelled at claim if no longer eligible. A paused backlog still produces an operations warning; do not clear it merely to silence an alert. This control pauses email only, not account writes. A separate reviewed write-freeze procedure is required for database recovery.
 
 ## Authentication and abuse-control verification
 
 - Ensure APP_ORIGIN is the exact canonical HTTPS origin (no trailing slash, path, query or fragment), SUPABASE_URL is the exact HTTPS provider origin, and the publishable/server-only keys are distinct and correctly scoped. HTTP application origins are supported only for loopback development.
 - Validate provider rate limits and Cloudflare edge rate limiting with bounded synthetic requests in staging; distinguish upstream 429/503 from expired sessions (401). Do not expose the staging Worker to the public or disable Turnstile for these checks. Confirm provider password policies and secure password-change/reauthentication settings, email confirmation, link expiry, and allowed redirect URLs.
 - Verify sign-out clears browser cookies following a successful response, including when the provider becomes unavailable. If local sign-out cannot be confirmed, retry before leaving a shared device. Confirm rotation and revocation with disposable accounts. Supabase sign-out revokes refresh sessions but cannot instantly invalidate every copied access JWT. Review access JWT expiry and strict session-id verification for sensitive operations. Same-tab refresh is coordinated with logout; cross-tab/device behavior and email-link login-CSRF protections require further review.
-- RLS prevents cross-account access, but does not enforce the application record count. The Worker refuses incomplete lists instead of displaying incorrect totals. Before launch, enforce the subscription quota transactionally in the database, test direct PostgREST writes and concurrent imports, and verify database/edge resource quotas. No live migration is included in this checkpoint.
+- RLS prevents cross-account access. The quota migration now enforces the 1,000-record account limit transactionally and restricts writes to business columns, including direct database writes. The Worker refuses incomplete lists and maps quota conflicts to HTTP 409. Repeat the extended direct PostgREST race test in staging and verify database/edge resource limits before launch.
 - Review provider policies and aggregate activity signals without logging request bodies, token values, IDs or user content. External email, production credentials and database settings remain untouched by these local checks.
 
 ## Backup / restore plan

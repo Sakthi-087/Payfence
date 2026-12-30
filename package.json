@@ -19,7 +19,7 @@
     "build:staging": "tsc --noEmit && vite build --config vite.staging.config.ts",
     "check:staging": "npm run build:staging && npm run check:bundle -- dist/staging/client && wrangler deploy --config dist/staging/payfence_staging/wrangler.json --dry-run --outdir dist/staging/dry-run",
     "deploy:staging": "node scripts/deploy-staging.mjs",
-    "test:deploy-staging": "node --test scripts/deploy-staging.test.mjs scripts/configure-staging.test.mjs scripts/hosted-smoke.test.mjs scripts/release-staging.test.mjs scripts/turnstile-staging.test.mjs scripts/renewals-staging.test.mjs",
+    "test:deploy-staging": "node --test scripts/deploy-staging.test.mjs scripts/configure-staging.test.mjs scripts/hosted-smoke.test.mjs scripts/release-staging.test.mjs scripts/turnstile-staging.test.mjs scripts/renewals-staging.test.mjs scripts/operations-staging.test.mjs",
     "configure:staging": "node scripts/configure-staging.mjs",
     "test:hosted-staging": "node scripts/hosted-smoke.mjs",
     "release:staging": "node scripts/release-staging.mjs",
@@ -27,7 +27,8 @@
     "test:renewals-staging": "npm run build:staging && node scripts/renewals-staging.mjs",
     "check:production": "node scripts/production-gate.mjs --dry-run",
     "test:production": "node --test scripts/production-gate.test.mjs scripts/check-client-budget.test.mjs",
-    "check:bundle": "node scripts/check-client-budget.mjs"
+    "check:bundle": "node scripts/check-client-budget.mjs",
+    "ops:staging": "node scripts/operations-staging.mjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "1.3.8",

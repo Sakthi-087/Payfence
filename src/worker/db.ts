@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {subscriptionSchema,type Entry,type Subscription} from '../shared/domain';
 export type Env={
  SUPABASE_URL?:string;SUPABASE_PUBLISHABLE_KEY?:string;SUPABASE_SERVICE_ROLE_KEY?:string;APP_ORIGIN?:string;
- BREVO_API_KEY?:string;BREVO_SENDER_EMAIL?:string;BREVO_SANDBOX?:string;TURNSTILE_SITE_KEY?:string;
+ BREVO_API_KEY?:string;BREVO_SENDER_EMAIL?:string;BREVO_SANDBOX?:string;TURNSTILE_SITE_KEY?:string;RENEWAL_DELIVERY_PAUSED?:string;
  RENEWALS?:Queue<{id:string}>;ASSETS?:Fetcher;
 };
 // Auth redirects and cookies must use one canonical origin. Only loopback
@@ -20,7 +20,10 @@ export function configured(env:Env){
 }
 export const renewalSmokeOrigin='https://payfence-renewal-smoke.test';
 export function validBrevoMode(env:Env){return env.BREVO_SANDBOX===undefined||env.BREVO_SANDBOX==='YES'&&env.APP_ORIGIN===renewalSmokeOrigin;}
-export function reminderDeliveryConfigured(env:Env){return Boolean(configured(env)&&env.SUPABASE_SERVICE_ROLE_KEY&&env.BREVO_API_KEY&&env.BREVO_SENDER_EMAIL&&env.RENEWALS&&validBrevoMode(env));}
+// Presence is deliberately fail-closed, including an empty or mistyped value.
+// Remove the binding only after the operator has reviewed pending work.
+export function renewalDeliveryPaused(env:Env){return env.RENEWAL_DELIVERY_PAUSED!==undefined;}
+export function reminderDeliveryConfigured(env:Env){return Boolean(!renewalDeliveryPaused(env)&&configured(env)&&env.SUPABASE_SERVICE_ROLE_KEY&&env.BREVO_API_KEY&&env.BREVO_SENDER_EMAIL&&env.RENEWALS&&validBrevoMode(env));}
 // Prevent any SDK redirect from forwarding provider keys to a new host, and
 // sanitize network exceptions before an SDK can log them.
 function providerFetch(providerOrigin:string):typeof fetch{

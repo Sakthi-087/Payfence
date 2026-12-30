@@ -58,3 +58,66 @@ describe('production operational signals',()=>{
   expect(warn).toHaveBeenCalledExactlyOnceWith({event:'payfence_renewal_queue',acknowledged:1,retried:1,invalid:1});
  });
 });
+
+describe('hosted heartbeat and emergency pause',()=>{
+ const hosted={...env,APP_ORIGIN:'https://payfence-staging.example.workers.dev'};
+ const scheduledTime=Date.parse('2026-12-30T00:00:00Z');
+ it('records a hosted disabled scheduler without enqueue or mail',async()=>{
+  const fetcher=vi.fn().mockResolvedValue(json(true));vi.stubGlobal('fetch',fetcher);
+  const info=vi.spyOn(console,'info').mockImplementation(()=>{});
+  await runScheduled({...hosted,BREVO_API_KEY:undefined},scheduledTime);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(String(fetcher.mock.calls[0][0])).toContain('/rpc/record_renewal_schedule');
+  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({p_scheduled_at:new Date(scheduledTime).toISOString(),p_state:'disabled',p_published:null});
+  expect(info).toHaveBeenCalledExactlyOnceWith({event:'payfence_renewal_disabled'});
+ });
+ it('records success only after all queue publications finish',async()=>{
+  const events:string[]=[];
+  const fetcher=vi.fn(async(input:string)=>{
+   if(String(input).endsWith('/enqueue_renewals')){events.push('enqueue');return json([{id}]);}
+   events.push('heartbeat');return json(true);
+  });
+  vi.stubGlobal('fetch',fetcher);vi.spyOn(console,'info').mockImplementation(()=>{});
+  await runScheduled({...hosted,RENEWALS:{sendBatch:async()=>{events.push('publish');}} as unknown as Queue<{id:string}>},scheduledTime);
+  expect(events).toEqual(['enqueue','publish','heartbeat']);
+ });
+ it('reports failed publish, never success, and logs no payload',async()=>{
+  const fetcher=vi.fn(async(input:string)=>String(input).endsWith('/enqueue_renewals')?json([{id}]):json(true));
+  vi.stubGlobal('fetch',fetcher);
+  const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+  await expect(runScheduled({...hosted,RENEWALS:{sendBatch:async()=>{throw Error('private');}} as unknown as Queue<{id:string}>},scheduledTime)).rejects.toThrow('Renewal schedule failed');
+  expect(JSON.parse((fetcher.mock.calls[1] as unknown as [string,RequestInit])[1].body as string).p_state).toBe('failed');
+  expect(error).toHaveBeenCalledExactlyOnceWith({event:'payfence_renewal_schedule_failed'});
+ });
+ it('fails loudly on heartbeat failure but never re-publishes within the invocation',async()=>{
+  const fetcher=vi.fn(async(input:string)=>String(input).endsWith('/enqueue_renewals')?json([{id}]):json({message:'private'},503));
+  vi.stubGlobal('fetch',fetcher);vi.spyOn(console,'info').mockImplementation(()=>{});
+  const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+  await expect(runScheduled(hosted,scheduledTime)).rejects.toThrow('Renewal heartbeat failed');
+  expect(hosted.RENEWALS!.sendBatch).toHaveBeenCalledTimes(1);
+  expect(error).toHaveBeenCalledExactlyOnceWith({event:'payfence_renewal_heartbeat_failed'});
+ });
+ it.each(['YES','','misspelled'])('pause %j is fail-closed for scheduler, queue and API config',async(value)=>{
+  const fetcher=vi.fn().mockResolvedValue(json(true));vi.stubGlobal('fetch',fetcher);
+  const paused={...hosted,RENEWAL_DELIVERY_PAUSED:value};
+  vi.spyOn(console,'info').mockImplementation(()=>{});const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+  await runScheduled(paused,scheduledTime);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(fetcher.mock.calls[0][1].body).p_state).toBe('paused');
+  expect(hosted.RENEWALS!.sendBatch).not.toHaveBeenCalled();
+  const msg={body:{id},retry:vi.fn(),ack:vi.fn()};
+  const malformed={body:{id:'invalid'},retry:vi.fn(),ack:vi.fn()};
+  await consumeRenewals({messages:[msg,malformed]} as unknown as MessageBatch<{id:string}>,paused);
+  expect(msg.ack).toHaveBeenCalledOnce();expect(msg.retry).not.toHaveBeenCalled();
+  expect(malformed.retry).toHaveBeenCalledOnce();expect(malformed.ack).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(warn).toHaveBeenCalledExactlyOnceWith({event:'payfence_renewal_queue_paused',deferred:1,retried:1,invalid:1});
+  const r=await worker.fetch(new Request(paused.APP_ORIGIN+'/api/config'),paused,ctx);
+  expect((await r.json() as {emailRemindersConfigured:boolean}).emailRemindersConfigured).toBe(false);
+ });
+ it('local test origins cannot update the hosted heartbeat even with a timestamp',async()=>{
+  const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher);vi.spyOn(console,'info').mockImplementation(()=>{});
+  await runScheduled({...env,BREVO_API_KEY:undefined},scheduledTime);
+  expect(fetcher).not.toHaveBeenCalled();
+ });
+});

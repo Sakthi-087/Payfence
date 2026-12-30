@@ -18,8 +18,8 @@ export function releaseTarget(args){
 }
 export function requireInstalledSecrets(names){
   const required=['SUPABASE_URL','SUPABASE_PUBLISHABLE_KEY','SUPABASE_SERVICE_ROLE_KEY','APP_ORIGIN'];
-  const allowed=[...required,'TURNSTILE_SITE_KEY'];
-  if(!Array.isArray(names)||names.some(x=>!allowed.includes(x?.name))||new Set(names.map(x=>x.name)).size!==names.length||!required.every(k=>names.some(x=>x.name===k)))throw Error('Expected all four staging secrets and optionally a Turnstile site key; refusing unexpected credentials (including email).');
+  const allowed=[...required,'TURNSTILE_SITE_KEY','RENEWAL_DELIVERY_PAUSED'];
+  if(!Array.isArray(names)||names.some(x=>!allowed.includes(x?.name))||new Set(names.map(x=>x.name)).size!==names.length||!required.every(k=>names.some(x=>x.name===k)))throw Error('Expected all four staging secrets and optionally a Turnstile site key or delivery pause control; refusing unexpected credentials (including email).');
   return names.map(x=>x.name).sort();
 }
 export function versionCommands(tag){

@@ -126,6 +126,17 @@ async function main(){
   queue.length=0;await scheduled();
   rows=await dbCheck('reminder_outbox');
   verify(rows.length===expected.length&&queue.map(job=>job.id).sort().join(',')===firstIds,'Repeated Cron enqueue is idempotent');
+  phase='pause and safe recovery';
+  env.RENEWAL_DELIVERY_PAUSED='YES';
+  queue.length=0;await scheduled();
+  verify(queue.length===0,'Explicit pause prevents new renewal publications');
+  const providerCount=providerCalls.length;
+  await consume([jobs.accepted]);
+  rows=await dbCheck('reminder_outbox');
+  verify(rows.find(row=>row.id===jobs.accepted)?.state==='pending'&&providerCalls.length===providerCount,'Paused consumer leaves the durable job pending without provider calls');
+  delete env.RENEWAL_DELIVERY_PAUSED;
+  await scheduled();
+  verify(queue.map(job=>job.id).sort().join(',')===firstIds,'Resumed scheduler safely republishes pending notifications');
   phase='consumer and revalidation';
   const paused=await admin.from('subscriptions').update({status:'paused'}).eq('id',byName['paused-before-claim']).eq('user_id',id);
   verify(!paused.error,'Paused a fixture after enqueue');

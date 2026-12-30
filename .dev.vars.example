@@ -6,6 +6,8 @@ APP_ORIGIN=http://localhost:5173
 BREVO_API_KEY=
 BREVO_SENDER_EMAIL=
 TURNSTILE_SITE_KEY=
+# Emergency pause: uncomment only to stop renewal delivery; presence (even an empty value) pauses.
+# RENEWAL_DELIVERY_PAUSED=YES
 
 # Only set these in an isolated, EMPTY staging project when running npm run test:staging.
 # Do not enable in any production environment. No real email or queues are used by this test.

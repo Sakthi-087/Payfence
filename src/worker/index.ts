@@ -4,7 +4,7 @@ import {bodyLimit} from 'hono/body-limit';
 import type {Context} from 'hono';
 import {z} from 'zod';
 import {subscriptionSchema,preferencesSchema,defaultPrefs, fingerprint,currencies,isoDate} from '../shared/domain';
-import {configured,reminderDeliveryConfigured,validBrevoMode,validOrigin,userClient,adminClient,toRow,fromRow,type Env} from './db';
+import {configured,reminderDeliveryConfigured,renewalDeliveryPaused,validBrevoMode,validOrigin,userClient,adminClient,toRow,fromRow,type Env} from './db';
 import type {Session} from '@supabase/supabase-js';
 type Bindings={Bindings:Env;Variables:{token:string;userId:string;email:string}};
 type C=Context<Bindings>;
@@ -161,6 +161,8 @@ export async function scheduleRenewals(env:Env){
  return rows.data.length;
 }
 export async function processRenewal(env:Env,id:string){
+ // An intentional pause never claims or sends a pending reminder.
+ if(renewalDeliveryPaused(env))return;
  if(!configured(env)||!env.BREVO_API_KEY||!env.BREVO_SENDER_EMAIL||!validBrevoMode(env))throw Error('Brevo is not configured');
  const db=adminClient(env);
  const {data,error}=await db.rpc('claim_renewal',{p_id:id});
@@ -196,22 +198,64 @@ export async function processRenewal(env:Env,id:string){
  if(state!=='sent')console.warn({event:'payfence_renewal_review',state});
 }
 // Log fixed event names, counts and bounded states only. Never log URLs,
- // account IDs, message payloads, provider responses or exceptions.
- export async function runScheduled(env:Env){
-  if(!reminderDeliveryConfigured(env)){console.info({event:'payfence_renewal_disabled'});return;}
-  try{const enqueued=await scheduleRenewals(env);console.info({event:'payfence_renewal_scheduled',enqueued});}
-  catch{console.error({event:'payfence_renewal_schedule_failed'});throw Error('Renewal schedule failed');}
+// account IDs, message payloads, provider responses or exceptions.
+type ScheduleState='success'|'disabled'|'paused'|'failed';
+function hostedScheduler(env:Env){
+ const origin=env.APP_ORIGIN||'';
+ return origin==='https://payfence.in'||/^https:\/\/payfence-staging\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$/.test(origin);
+}
+async function recordSchedule(env:Env,scheduledTime:number|undefined,state:ScheduleState,published:number|null){
+ // The local smoke-test origins and synthetic events without a timestamp
+ // do not write hosted telemetry. Never use a deployed origin for local tests.
+ if(scheduledTime===undefined||!hostedScheduler(env))return;
+ try{
+  if(!Number.isSafeInteger(scheduledTime)||scheduledTime<=0)throw Error();
+  const {data,error}=await adminClient(env).rpc('record_renewal_schedule',{
+   p_scheduled_at:new Date(scheduledTime).toISOString(),p_state:state,p_published:published
+  });
+  if(error||typeof data!=='boolean')throw Error();
+ }catch{
+  console.error({event:'payfence_renewal_heartbeat_failed'});
+  throw Error('Renewal heartbeat failed');
  }
- export async function consumeRenewals(batch:MessageBatch<{id:string}>,env:Env){
-  let acknowledged=0,retried=0,invalid=0;
-  for(const message of batch.messages){
-   try{
-    const id=z.uuid().safeParse(message.body?.id);
-    if(!id.success){invalid++;throw Error('Invalid reminder message');}
-    await processRenewal(env,id.data);message.ack();acknowledged++;
-   }catch{message.retry();retried++;}
-  }
-  const report={event:'payfence_renewal_queue',acknowledged,retried,invalid};
-  if(retried)console.warn(report);else console.info(report);
+}
+export async function runScheduled(env:Env,scheduledTime?:number){
+ if(renewalDeliveryPaused(env)){
+  console.info({event:'payfence_renewal_paused'});
+  await recordSchedule(env,scheduledTime,'paused',null);return;
  }
- export default {fetch:app.fetch,scheduled(_event:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(runScheduled(env));},queue:consumeRenewals};
+ if(!reminderDeliveryConfigured(env)){
+  console.info({event:'payfence_renewal_disabled'});
+  await recordSchedule(env,scheduledTime,'disabled',null);return;
+ }
+ let enqueued:number;
+ try{enqueued=await scheduleRenewals(env);}
+ catch{
+  console.error({event:'payfence_renewal_schedule_failed'});
+  // If the database/provider itself is down, a missed heartbeat and this
+  // fixed failure event both remain observable. Preserve the original failure.
+  try{await recordSchedule(env,scheduledTime,'failed',null);}catch{/* logged separately */}
+  throw Error('Renewal schedule failed');
+ }
+ console.info({event:'payfence_renewal_scheduled',enqueued});
+ await recordSchedule(env,scheduledTime,'success',enqueued);
+}
+export async function consumeRenewals(batch:MessageBatch<{id:string}>,env:Env){
+ let acknowledged=0,retried=0,invalid=0,deferred=0;
+ const paused=renewalDeliveryPaused(env);
+ for(const message of batch.messages){
+  try{
+   const id=z.uuid().safeParse(message.body?.id);
+   if(!id.success){invalid++;throw Error('Invalid reminder message');}
+   // The durable database outbox is authoritative. During an intentional
+   // pause, acknowledge valid queue notifications but leave rows untouched.
+   // The next enabled scheduler re-enqueues eligible pending rows.
+   if(paused){message.ack();deferred++;continue;}
+   await processRenewal(env,id.data);message.ack();acknowledged++;
+  }catch{message.retry();retried++;}
+ }
+ if(paused){console.warn({event:'payfence_renewal_queue_paused',deferred,retried,invalid});return;}
+ const report={event:'payfence_renewal_queue',acknowledged,retried,invalid};
+ if(retried)console.warn(report);else console.info(report);
+}
+export default {fetch:app.fetch,scheduled(event:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(runScheduled(env,event.scheduledTime));},queue:consumeRenewals};
