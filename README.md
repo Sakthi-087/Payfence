@@ -116,6 +116,10 @@ The responsive checks wait for authenticated Settings controls to mount. At 320p
 
 The test refuses a public URL or a nonempty database/Auth project. It checks the deployed API, confirms two disposable users through admin-generated token links without any email, tests secure cookies, mobile UI CRUD and viewport behavior, cross-account reads/updates/deletes, preferences isolation, real password sign-in, renewal review, synthetic CSV import, recovery and account removal. It attempts to clean up only users created during that run and verifies the project returns to empty. Never use this with production or customer data; if interrupted, review only synthetic users with the `payfence-hosted-` prefix in the dedicated staging project before retrying. It does not test real inbox deliverability, Turnstile, physical mobile hardware or Brevo queue deliveries.
 
+## Backup and disaster recovery
+
+See the [disaster recovery runbook](docs/disaster-recovery.md). The read-only [recovery inventory SQL](docs/recovery-inventory.sql) checks the installed schema, private privileges and aggregate records. Local `backup:seal` and `backup:verify` commands protect the official Supabase logical export files with OpenSSL CMS encryption and an independently trusted signed manifest. `npm run test:backup-drill` runs a disposable synthetic encryption/integrity round trip (requires OpenSSL 3; no provider calls). The tools do not dump a database, execute SQL, restore a project or automatically schedule backups. A separate isolated provider backup/restore rehearsal and reconciliation review remain mandatory before production.
+
 ## Private staging operations check
 
 After the updated staging Worker has been deployed and a scheduled invocation has completed (the trigger is every 15 minutes), run:

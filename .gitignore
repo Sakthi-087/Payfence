@@ -11,3 +11,16 @@ dist/
 playwright-report/
 test-results/
 *.sqlite*
+
+# Database backup material must remain on an encrypted disk outside Git.
+*.cms
+*.dump
+*.backup
+*.pem
+*.key
+roles.sql
+schema.sql
+data.sql
+history_schema.sql
+history_data.sql
+inventory.json

@@ -65,6 +65,8 @@ Resume only after confirming the cause is contained, checking queue/DLQ and the 
 
 ## Backup / restore plan
 
+Use the [disaster recovery runbook](disaster-recovery.md), the read-only [recovery inventory](recovery-inventory.sql), and the local signed/encrypted backup tooling. The synthetic cryptographic drill is not a database restore. A separate, timed provider restore drill and backup scheduling must still be completed before launch.
+
 Keep staging low-cost. For production, the minimum target is recoverable daily backups (proposed RPO <=24 hours, RTO <=4 hours, to be proven in a drill). Supabase's Free plan does not include automated daily backups; it requires separately managed manual logical exports. Prefer managed daily backups at a public launch **only with billing approval**, or a funded, encrypted, automated export plus a demonstrated restore. Do not assume repository SQL is a data backup.
 
 1. Confirm the selected backup mechanism includes the application tables, required Auth data and schema/grants/policies. For logical exports, follow Supabase's current restore guidance for managed schemas instead of assuming an ordinary schema dump contains everything.
