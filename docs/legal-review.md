@@ -17,3 +17,7 @@ The text reflects the current code, not hypothetical integrations: manual and lo
 Official references for legal review:
 - [Digital Personal Data Protection Act, 2023](https://www.meity.gov.in/static/uploads/2024/06/2bf1f0e9f04e6fb4f8fef35e82c42aa5.pdf)
 - [Digital Personal Data Protection Rules, 2025, Gazette notification (13 November 2025)](https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf)
+
+## Implemented self-service controls
+
+Settings offers a fresh, authenticated JSON download of user-facing account details, subscription records and reminder preferences, plus the original CSV export. It excludes credentials, infrastructure logs, delivery internals and backup contents; this is not yet a complete formal privacy-request process. The reminder preference is separate and off by default. Saved status and withdrawal instructions are visible. Account deletion removes active application records, not a guarantee of immediate removal from provider logs or backups.

@@ -8,6 +8,7 @@ import {InstallProvider} from './components/InstallApp';
 import {brand} from './components/Brand';
 import {PolicyLinks} from './components/PolicyLinks';
 import {api,service,ApiError,type Config} from './client';
+import {bindAccount,invalidateSession,observeSessionChanges} from './session-boundary';
 import './style.css';
 const qc=new QueryClient({defaultOptions:{queries:{retry:false,refetchOnWindowFocus:false}}});
 const Workspace=lazy(()=>import('./Workspace'));
@@ -82,6 +83,20 @@ function Auth({config,onDone,onDemo,recovery}:{config:Config;onDone:(email:strin
 
 function App(){
  const[config,setConfig]=useState<Config|null>(null),[email,setEmail]=useState(''),[demo,setDemo]=useState(false),[recovery,setRecovery]=useState(new URLSearchParams(location.search).get('auth')==='recovery'),[error,setError]=useState(''),[bootFailed,setBootFailed]=useState(false),[attempt,setAttempt]=useState(0),[logoutState,setLogoutState]=useState<'idle'|'pending'|'failed'>('idle');
+ useEffect(()=>observeSessionChanges(()=>{
+  // Never keep another tab's stale workspace or form state after the shared
+  // authentication cookies change. Recheck the current session from scratch.
+  qc.clear();setEmail('');setDemo(false);setRecovery(false);setConfig(null);
+  setError('');setBootFailed(false);setLogoutState('idle');history.replaceState({},'',location.pathname);
+  setAttempt(n=>n+1);
+ }),[]);
+ useEffect(()=>{
+  if(!email||demo||recovery||logoutState!=='idle')return;
+  const check=()=>{if(document.visibilityState==='visible')void service.session().catch(()=>{/* a confirmed change resets the workspace; outages do not erase it */});};
+  const restored=(event:PageTransitionEvent)=>{if(event.persisted)invalidateSession();};
+  document.addEventListener('visibilitychange',check);window.addEventListener('pageshow',restored);
+  return()=>{document.removeEventListener('visibilitychange',check);window.removeEventListener('pageshow',restored);};
+ },[email,demo,recovery,logoutState]);
  useEffect(()=>{
   let active=true;
   (async()=>{
@@ -89,7 +104,7 @@ function App(){
     const cfg=await service.config();
     if(typeof cfg.configured!=='boolean'||typeof cfg.emailRemindersConfigured!=='boolean'||!(cfg.turnstileSiteKey===null||typeof cfg.turnstileSiteKey==='string'))throw Error('Invalid configuration');
     let account='';
-    if(cfg.configured&&!recovery){
+    if(cfg.configured){
      try{
       const session=await service.session();
       if(typeof session.email!=='string'||!session.email)throw Error('Invalid session');
@@ -98,7 +113,7 @@ function App(){
     }
     // Publish configuration and session together so returning users never see a
     // spurious sign-in screen while the initial cookie check is still pending.
-    if(active){setEmail(account);setConfig(cfg);}
+    if(active){if(recovery&&!account){setRecovery(false);history.replaceState({},'',location.pathname+'?auth=invalid');}bindAccount(account);setEmail(account);setConfig(cfg);}
    }catch{if(active)setBootFailed(true);}
   })();
   return()=>{active=false;};
@@ -109,22 +124,22 @@ function App(){
    {bootFailed?<><h1>Unable to connect</h1><p role="alert" className="muted">Check your internet connection and try again. PayFence needs a secure connection to load your account.</p><Button className="mt-4" onClick={()=>{setBootFailed(false);setAttempt(n=>n+1);}}>Retry connection</Button></>:<><div className="launch-spinner" aria-hidden="true"/><h1>Loading PayFence…</h1><p role="status" className="muted">Checking your secure session.</p></>}
   </section>
  </main>;
- async function exit(){
+ async function exit(deleted=false){
   if(logoutState==='pending')return;
   // Hide account data immediately, even when the network is interrupted.
   // Never claim sign-out until we have a valid response clearing HttpOnly cookies.
   qc.clear();setError('');
-  if(!demo&&email){
+  if(!deleted&&!demo&&email){
    setLogoutState('pending');
    try{
     const result=await service.logout();
     if(!result.revocationConfirmed)setError('Signed out on this device. Server session revocation could not be confirmed.');
    }catch{setLogoutState('failed');return;}
   }
-  setDemo(false);setEmail('');setRecovery(false);setLogoutState('idle');history.replaceState({},'',location.pathname);
+  bindAccount('');setDemo(false);setEmail('');setRecovery(false);setLogoutState('idle');history.replaceState({},'',location.pathname);
  }
  if(logoutState!=='idle')return <main className="launch-screen"><div className="launch-brand">{brand}</div><section className="launch-content" aria-busy={logoutState==='pending'}>{logoutState==='pending'?<><div className="launch-spinner" aria-hidden="true"/><h1>Signing out…</h1><p role="status" className="muted">Closing your account session.</p></>:<><h1>Sign-out not confirmed</h1><p role="alert" className="muted">Your account is hidden, but the session may still be active. Reconnect and retry sign-out before leaving a shared device.</p><Button className="mt-4" onClick={()=>void exit()}>Retry sign-out</Button></>}</section></main>;
- if(demo||email&&!recovery)return <><DashboardBoundary><Suspense fallback={<main className="launch-screen"><div className="launch-brand">{brand}</div><section className="launch-content" aria-busy="true"><div className="launch-spinner" aria-hidden="true"/><h1>Opening your dashboard…</h1></section></main>}><Workspace key={demo?'sample':email} demo={demo} email={email} config={config} onExit={()=>void exit()}/></Suspense></DashboardBoundary>{error&&<div className="toast" role="alert">{error}</div>}</>;
- return <><Auth config={config} recovery={recovery} onDone={e=>{setError('');setEmail(e);setRecovery(false);history.replaceState({},'',location.pathname);}} onDemo={()=>{setError('');setDemo(true);}}/>{error&&<div className="toast" role="alert">{error}</div>}</>;
+ if(demo||email&&!recovery)return <><DashboardBoundary><Suspense fallback={<main className="launch-screen"><div className="launch-brand">{brand}</div><section className="launch-content" aria-busy="true"><div className="launch-spinner" aria-hidden="true"/><h1>Opening your dashboard…</h1></section></main>}><Workspace key={demo?'sample':email} demo={demo} email={email} config={config} onExit={()=>void exit()} onDeleted={()=>void exit(true)}/></Suspense></DashboardBoundary>{error&&<div className="toast" role="alert">{error}</div>}</>;
+ return <><Auth config={config} recovery={recovery} onDone={e=>{qc.clear();bindAccount(e);setError('');setEmail(e);setRecovery(false);history.replaceState({},'',location.pathname);}} onDemo={()=>{setError('');setDemo(true);}}/>{error&&<div className="toast" role="alert">{error}</div>}</>;
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={qc}><InstallProvider><App/></InstallProvider></QueryClientProvider>);

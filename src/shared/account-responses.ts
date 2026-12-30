@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {subscriptionSchema,preferencesSchema} from './domain';
+import {subscriptionSchema,preferencesSchema,accountExportSchema} from './domain';
 import {ApiError,service} from '../client';
 
 // Loaded with the dashboard, keeping the validation library out of the initial
@@ -17,3 +17,9 @@ export function parseAccountPreferences(value:unknown){
 }
 export const loadSubscriptions=async()=>parseAccountSubscriptions(await service.list());
 export const loadPreferences=async()=>parseAccountPreferences(await service.preferences());
+
+export async function loadAccountExport(email:string){
+ const result=accountExportSchema.safeParse(await service.exportAccount());
+ if(!result.success||result.data.account.email!==email)throw new ApiError('Unable to prepare a complete account export.',502);
+ return result.data;
+}

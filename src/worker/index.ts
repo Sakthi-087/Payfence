@@ -3,7 +3,7 @@ import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
 import {bodyLimit} from 'hono/body-limit';
 import type {Context} from 'hono';
 import {z} from 'zod';
-import {subscriptionSchema,preferencesSchema,defaultPrefs, fingerprint,currencies,isoDate} from '../shared/domain';
+import {subscriptionSchema,preferencesSchema,accountExportSchema,defaultPrefs, fingerprint,currencies,isoDate} from '../shared/domain';
 import {configured,reminderDeliveryConfigured,renewalDeliveryPaused,validBrevoMode,validOrigin,userClient,adminClient,toRow,fromRow,type Env} from './db';
 import type {Session} from '@supabase/supabase-js';
 type Bindings={Bindings:Env;Variables:{token:string;userId:string;email:string}};
@@ -113,6 +113,10 @@ app.use('/api/*',async(c,next)=>{
  const {data,error}=await userClient(c.env).auth.getUser(token);
  if(error&&!isInvalidSession(error))return providerUnavailable(c,error);
  if(error||!data.user?.email_confirmed_at||!data.user.email)return c.json({error:'Session expired or email unverified.'},401);
+ // A stale browser tab must never use a different account's cookies to read
+ // or modify records. Older API clients without this optional guard still use RLS.
+ const expected=c.req.header('X-PayFence-Account');
+ if(expected!==undefined&&expected!==encodeURIComponent(data.user.email))return c.json({error:'Your account session changed. Sign in again if needed.',code:'account_changed'},409);
  c.set('token',token);c.set('userId',data.user.id);c.set('email',data.user.email);await next();
 });
 app.get('/api/session',c=>c.json({email:c.get('email')}));
@@ -135,6 +139,17 @@ app.put('/api/subscriptions/:id',async c=>{const id=z.uuid().safeParse(c.req.par
 app.delete('/api/subscriptions/:id',async c=>{const id=z.uuid().safeParse(c.req.param('id'));if(!id.success)return c.json({error:'Invalid subscription.'},400);const {data,error}=await userClient(c.env,c.get('token')).from('subscriptions').delete().eq('id',id.data).select('id').maybeSingle();if(error)return c.json({error:'Unable to delete subscription.'},500);if(!data)return c.json({error:'Subscription not found.'},404);return c.json({ok:true});});
 app.get('/api/preferences',async c=>{const {data,error}=await userClient(c.env,c.get('token')).from('preferences').select('*').maybeSingle();if(error)return c.json({error:'Unable to load preferences.'},500);return c.json(data?{emailReminders:data.email_reminders,leadDays:data.lead_days}:defaultPrefs);});
 app.put('/api/preferences',async c=>{const x=await json(c,preferencesSchema);if(!x)return c.json({error:'Invalid reminder preferences.'},400);if(x.emailReminders&&!reminderDeliveryConfigured(c.env))return c.json({error:'Email delivery is not configured yet.'},503);const {error}=await userClient(c.env,c.get('token')).from('preferences').upsert({user_id:c.get('userId'),email_reminders:x.emailReminders,lead_days:x.leadDays});if(error)return c.json({error:'Unable to save preferences.'},500);return c.json(x);});
+app.get('/api/account/export',async c=>{
+ const client=userClient(c.env,c.get('token'));
+ const [subscriptions,preferences]=await Promise.all([
+  client.from('subscriptions').select('*',{count:'exact'}).eq('user_id',c.get('userId')).order('next_date').order('id').limit(1000),
+  client.from('preferences').select('email_reminders,lead_days').eq('user_id',c.get('userId')).maybeSingle()
+ ]);
+ if(subscriptions.error||preferences.error||!Array.isArray(subscriptions.data)||subscriptions.count!==subscriptions.data.length)return c.json({error:'Unable to prepare account export. Try again later.'},503);
+ const result=accountExportSchema.safeParse({formatVersion:1,exportedAt:new Date().toISOString(),account:{email:c.get('email')},subscriptions:subscriptions.data.map(fromRow),preferences:preferences.data?{emailReminders:preferences.data.email_reminders,leadDays:preferences.data.lead_days}:defaultPrefs});
+ if(!result.success)return c.json({error:'Unable to prepare account export. Try again later.'},503);
+ return c.json(result.data);
+});
 app.delete('/api/account',async c=>{
  const x=await json(c,z.object({password:z.string().min(12).max(128),captchaToken:z.string().max(4096).optional()}));
  if(!x)return c.json({error:'Confirm your current password.'},400);

@@ -25,11 +25,11 @@
 <p>The current architecture uses Cloudflare for hosting, network security and Turnstile challenges; Supabase for account authentication and PostgreSQL records; and Brevo for email delivery when configured. Cloudflare Access also protects private staging. These providers process information needed for their functions and may retain operational information according to their own settings and policies. Before public launch, the operator must confirm the actual providers, locations of processing, contracts and retention settings.</p>
 <p>No advertising trackers, sale of user records or bank-data integrations are implemented in this build. This statement does not mean infrastructure services collect no technical information.</p>
 <h2>Cookies and local storage</h2>
-<p>PayFence uses session cookies for sign-in and refresh. Cloudflare security and Access may use their own cookies. The app does not store financial records for offline access and does not use a service worker to cache account data. Signing out clears the PayFence session cookies.</p>
+<p>PayFence uses session cookies for sign-in and refresh. Cloudflare security and Access may use their own cookies. The app does not store financial records for offline access and does not use a service worker to cache account data. Signing out clears the PayFence session cookies. A random, non-identifying change marker may be stored to notify other open app tabs when the session changes; no account details or session tokens are stored there.</p>
 <h2>Managing your data and choices</h2>
 <ul>
 <li>Edit or remove your subscription records from Subscriptions.</li>
-<li>Export your loaded subscription records as CSV from Settings.</li>
+<li>Export your loaded subscription records as CSV or request a fresh JSON file containing your account email, subscriptions and reminder preferences from Settings. Keep downloaded files private.</li>
 <li>Enable or disable renewal email reminders in Settings. New reminders are opt-in and cannot be enabled when delivery is unavailable.</li>
 <li>Use Settings → Delete account, then confirm your password and security challenge when required. This deletes the account and related records in the active application database.</li>
 </ul>

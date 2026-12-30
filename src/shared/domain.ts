@@ -10,6 +10,13 @@ export type Entry=z.infer<typeof subscriptionSchema>;
 export type Subscription=Entry&{id:string};
 export const preferencesSchema=z.object({emailReminders:z.boolean(),leadDays:z.union([z.literal(1),z.literal(3),z.literal(7)])});
 export type Preferences=z.infer<typeof preferencesSchema>;
+// The portable file intentionally excludes credentials, provider logs, outbox
+// internals and database ownership fields. It contains the user-facing records.
+export const accountExportSchema=z.object({
+ formatVersion:z.literal(1),exportedAt:z.iso.datetime(),account:z.object({email:z.email().max(254)}),
+ subscriptions:z.array(subscriptionSchema.safeExtend({id:z.uuid()})).max(1000).refine(items=>new Set(items.map(item=>item.id)).size===items.length),
+ preferences:preferencesSchema
+});
 export const defaultPrefs:Preferences={emailReminders:false,leadDays:3};
 export const today=()=>new Date().toISOString().slice(0,10);
 export const monthlyCost=(s:Entry)=>s.amount*({weekly:52/12,monthly:1,quarterly:1/3,yearly:1/12}[s.cycle]);

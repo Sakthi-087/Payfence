@@ -87,3 +87,35 @@ it('waits for an in-flight refresh before sending logout and does not replay it 
  expect(await session).toMatchObject({status:401});
  expect(calls).toEqual(['/api/session','/api/auth/refresh','/api/auth/logout']);
 });
+
+describe('account context boundary',()=>{
+ it('does not replay a rejected stale-account request',async()=>{
+  const {bindAccount,accountContext}=await import('../src/session-boundary');
+  bindAccount('old@example.com');
+  try{
+   const fetcher=vi.fn().mockResolvedValue(json({code:'account_changed',error:'Your account session changed.'},409));
+   vi.stubGlobal('fetch',fetcher);
+   await expect(service.list()).rejects.toMatchObject({status:409});
+   expect(fetcher).toHaveBeenCalledTimes(1);
+   expect(fetcher.mock.calls[0][1].headers['X-PayFence-Account']).toBe('old%40example.com');
+   expect(accountContext()).toBe('');
+  }finally{bindAccount('');}
+ });
+ it('does not replay an expired request if refresh returns a different account',async()=>{
+  const {bindAccount}=await import('../src/session-boundary');bindAccount('old@example.com');
+  try{
+   const fetcher=vi.fn().mockResolvedValueOnce(json({error:'Session expired.'},401)).mockResolvedValueOnce(json({email:'new@example.com'}));
+   vi.stubGlobal('fetch',fetcher);
+   await expect(service.list()).rejects.toMatchObject({status:409});
+   expect(fetcher.mock.calls.map(c=>c[0])).toEqual(['/api/subscriptions','/api/auth/refresh']);
+  }finally{bindAccount('');}
+ });
+ it('discards a delayed account response after a session boundary',async()=>{
+  const {bindAccount,invalidateSession}=await import('../src/session-boundary');bindAccount('old@example.com');
+  let finish!:(value:Response)=>void;
+  vi.stubGlobal('fetch',vi.fn().mockImplementation(()=>new Promise<Response>(r=>{finish=r;})));
+  const pending=service.exportAccount();invalidateSession();
+  finish(json({account:{email:'old@example.com'}}));
+  await expect(pending).rejects.toMatchObject({status:409});
+ });
+});

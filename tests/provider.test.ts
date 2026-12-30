@@ -355,3 +355,39 @@ describe('database quota conflicts',()=>{
   expect(calls.filter(c=>c.method==='POST')).toHaveLength(0);
  });
 });
+
+describe('privacy export and stale account guard',()=>{
+ const row={id:'00000000-0000-4000-8000-000000000002',user_id:user.id,quota_slot:1,name:'Synthetic subscription',amount:'12.00',currency:'INR',cycle:'monthly',category:'Other',next_date:'2027-01-01',status:'active',review:false,notes:'synthetic'};
+ const counted=(data:unknown,total:number)=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json','Content-Range':'0-0/'+total}});
+ it('exports only authenticated owner-facing data, using the scoped token and explicit owner filters',async()=>{
+  const calls=mockProvider(c=>c.url.includes('/auth/v1/user')?json(user):c.url.includes('/subscriptions')?counted([row],1):json({email_reminders:true,lead_days:7}));
+  const response=await request('account/export','GET',undefined,'pf_access=test-access');
+  expect(response.status).toBe(200);expect(response.headers.get('Cache-Control')).toBe('no-store');
+  const data=await response.json<{subscriptions:Record<string,unknown>[]}>();
+  expect(data).toMatchObject({formatVersion:1,account:{email:user.email},preferences:{emailReminders:true,leadDays:7},subscriptions:[{id:row.id,name:row.name,amount:12}]});
+  expect(data.subscriptions[0]).not.toHaveProperty('user_id');expect(data.subscriptions[0]).not.toHaveProperty('quota_slot');
+  expect(JSON.stringify(data)).not.toContain('test-access');
+  const dbCalls=calls.filter(c=>c.url.includes('/rest/v1/'));expect(dbCalls).toHaveLength(2);
+  for(const c of dbCalls){expect(new URL(c.url).searchParams.get('user_id')).toBe('eq.'+user.id);expect(c.headers.get('Authorization')).toBe('Bearer test-access');expect(c.headers.get('apikey')).toBe(env.SUPABASE_PUBLISHABLE_KEY);}
+ });
+ it('denies anonymous exports before accessing the provider',async()=>{
+  const calls=mockProvider(()=>{throw Error('Unexpected provider request');});
+  expect((await request('account/export')).status).toBe(401);
+  expect(calls).toHaveLength(0);
+ });
+ it('refuses incomplete subscription exports',async()=>{
+  mockProvider(c=>c.url.includes('/auth/v1/user')?json(user):c.url.includes('/subscriptions')?counted([row],2):json({email_reminders:false,lead_days:3}));
+  const response=await request('account/export','GET',undefined,'pf_access=test-access');expect(response.status).toBe(503);
+  expect(await response.json()).not.toHaveProperty('subscriptions');
+ });
+ it('refuses malformed preferences instead of fabricating consent',async()=>{
+  mockProvider(c=>c.url.includes('/auth/v1/user')?json(user):c.url.includes('/subscriptions')?counted([row],1):json({email_reminders:'true',lead_days:3}));
+  expect((await request('account/export','GET',undefined,'pf_access=test-access')).status).toBe(503);
+ });
+ it.each([['subscriptions','GET'],['subscriptions','POST'],['account','DELETE'],['account/export','GET']])('denies stale account context before any records are read or modified: %s %s',async(path,method)=>{
+  const calls=mockProvider(()=>json(user));
+  const response=await worker.fetch(new Request(env.APP_ORIGIN+'/api/'+path,{method,headers:{Origin:env.APP_ORIGIN!,Cookie:'pf_access=test-access','X-PayFence-Account':encodeURIComponent('different@example.com')}}),env,ctx);
+  expect(response.status).toBe(409);expect(await response.json()).toMatchObject({code:'account_changed'});
+  expect(calls).toHaveLength(1);expect(calls[0].url).toContain('/auth/v1/user');
+ });
+});
