@@ -61,6 +61,32 @@ export function scopedRequest(context,target,token){
    ...(body!==undefined?{data:body}:{}),maxRedirects:0,timeout:30000});
  };
 }
+const sessionCookies=res=>res.headersArray().filter(h=>h.name.toLowerCase()==='set-cookie'&&/^pf_(access|refresh)=/i.test(h.value));
+// Both signup and recovery links must survive ordinary GET previews. Only an
+// explicit same-origin confirmation POST with the matching account can sign in.
+export async function confirmEmailLink(api,target,email,tokenHash,type,log=verify){
+ if(!['email','recovery'].includes(type)||typeof tokenHash!=='string'||!(/^[A-Za-z0-9_-]{1,1024}$/).test(tokenHash))throw Error('CHECK: Invalid disposable email link.');
+ const recovery=type==='recovery',label=recovery?'Recovery':'Signup';
+ log((await api('/api/session')).status()===401,label+' starts without a PayFence session');
+ const path='/api/auth/confirm?'+new URLSearchParams({type,token_hash:tokenHash});
+ for(let i=0;i<2;i++){
+  const preview=await api(path);
+  log(preview.status()===200&&preview.headers()['cache-control']==='no-store'&&sessionCookies(preview).length===0,label+' preview '+(i+1)+' establishes no session');
+ }
+ log((await api('/api/session')).status()===401,label+' previews leave the browser signed out');
+ const confirmation=await api('/api/auth/confirm','POST',{type,token_hash:tokenHash,email});
+ log(confirmation.status()===303&&confirmation.headers().location===target.origin+(recovery?'/?auth=recovery':'/?auth=confirmed'),label+' confirmation redirects correctly');
+ const cookies=sessionCookies(confirmation);
+ log(cookies.length===2&&cookies.every(h=>/HttpOnly/i.test(h.value)&&/Secure/i.test(h.value)&&/SameSite=Lax/i.test(h.value)),label+' issued secure session cookies');
+ const session=await api('/api/session');
+ log(session.status()===200&&(await session.json()).email===email,label+' session belongs to expected disposable account');
+}
+export async function rejectMismatchedRecovery(api,target,email,tokenHash,log=verify){
+ if(typeof tokenHash!=='string'||!(/^[A-Za-z0-9_-]{1,1024}$/).test(tokenHash))throw Error('CHECK: Invalid disposable recovery link.');
+ const result=await api('/api/auth/confirm','POST',{type:'recovery',token_hash:tokenHash,email});
+ log(result.status()===303&&result.headers().location===target.origin+'/?auth=invalid'&&sessionCookies(result).length===0,'Mismatched recovery email cannot establish a session');
+ log((await api('/api/session')).status()===401,'Mismatched recovery leaves browser signed out');
+}
 const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
 const fixtureEmail=/^payfence-release-[ab]-[a-f0-9]{32}@example\.com$/;
 async function cleanup(admin,accounts){
@@ -88,14 +114,7 @@ async function privacySmoke(target,token,admin){
   const result=await admin.auth.admin.generateLink({type:'signup',email:account.email,password:account.password});
   account.id=result.data?.user?.id;
   verify(!result.error&&!!account.id&&!!result.data?.properties?.hashed_token,'Generated disposable signup link without sending email');
-  const preview=await api('/api/auth/confirm?'+new URLSearchParams({type:'email',token_hash:result.data.properties.hashed_token}));
-  verify(preview.status()===200&&!preview.headersArray().some(h=>h.name.toLowerCase()==='set-cookie'&&/^pf_(access|refresh)=/i.test(h.value)),'Opening link establishes no PayFence session');
-  const confirmation=await api('/api/auth/confirm','POST',{type:'email',token_hash:result.data.properties.hashed_token,email:account.email});
-  verify(confirmation.status()===303&&confirmation.headers().location===target.origin+'/?auth=confirmed','Confirmed disposable account via hosted Worker');
-  const cookies=confirmation.headersArray().filter(h=>h.name.toLowerCase()==='set-cookie'&&/^pf_(access|refresh)=/i.test(h.value));
-  verify(cookies.length===2&&cookies.every(h=>/HttpOnly/i.test(h.value)&&/Secure/i.test(h.value)&&/SameSite=Lax/i.test(h.value)),'Hosted application issued secure session cookies');
-  const session=await api('/api/session');
-  verify(session.status()===200&&(await session.json()).email===account.email,'Session belongs to expected disposable account');
+  await confirmEmailLink(api,target,account.email,result.data.properties.hashed_token,'email');
  }
  try{
   for(let i=0;i<2;i++)contexts.push(await request.newContext());
@@ -123,6 +142,20 @@ async function privacySmoke(target,token,admin){
    verify(logout.status()===200&&(await logout.json()).ok===true,'Disposable session signed out');
    verify((await api('/api/account/export')).status()===401,'Signed-out export denied');
   }
+  // Generate links through the admin API only; no email or CAPTCHA bypass.
+  // The mismatched test consumes a disposable link, so use a separate link
+  // for the successful recovery of account A.
+  const wrong=await admin.auth.admin.generateLink({type:'recovery',email:accounts[1].email});
+  verify(!wrong.error&&!!wrong.data?.properties?.hashed_token,'Generated disposable mismatched-email recovery link without sending email');
+  await rejectMismatchedRecovery(b,target,accounts[0].email,wrong.data.properties.hashed_token);
+  const recovery=await admin.auth.admin.generateLink({type:'recovery',email:accounts[0].email});
+  verify(!recovery.error&&!!recovery.data?.properties?.hashed_token,'Generated disposable recovery link without sending email');
+  await confirmEmailLink(a,target,accounts[0].email,recovery.data.properties.hashed_token,'recovery');
+  const updated=await a('/api/auth/password','POST',{password:'Pf!'+randomBytes(24).toString('base64url')},accounts[0].email);
+  verify(updated.status()===200&&(await updated.json()).ok===true,'Recovered disposable account can update password');
+  const logout=await a('/api/auth/logout','POST');
+  verify(logout.status()===200&&(await logout.json()).ok===true,'Recovered account signed out');
+  verify((await a('/api/session')).status()===401,'Recovered account session denied after logout');
  }finally{
   await Promise.allSettled(contexts.map(c=>c.dispose()));
   if(fixturesStarted)try{await cleanup(admin,accounts);}catch{
