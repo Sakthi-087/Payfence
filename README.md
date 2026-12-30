@@ -79,6 +79,16 @@ npm run release:staging -- --confirm-staging-release https://payfence-staging.YO
 
 It verifies the existing Access challenge and four required staging secret names (and accepts optional Turnstile and emergency pause bindings), validates the local staging configuration, builds and dry-runs the isolated Worker, uploads a uniquely tagged version and deploys that exact version. It does not run trigger deployment, upload secret values or change DNS, queues, custom domains or Access policy. It rechecks Access and secret names after deployment. The configured Worker URL remains protected; if post-deployment verification fails, inspect its dashboard and disable the URL if Access cannot be confirmed. Repeat the hosted smoke test after each release. Do not rerun the infrastructure bootstrap on this already configured Worker.
 
+### Consolidated release after Turnstile is enabled
+
+For an already configured, empty, Access-protected staging project with a real Turnstile key and hosted email delivery disabled:
+
+```bash
+npm run release:verified-staging -- --confirm-verified-staging-release https://payfence-staging.YOUR-SUBDOMAIN.workers.dev STAGING_PROJECT_REF CLOUDFLARE_ACCOUNT_ID
+```
+
+This is an interactive local release, not an automatic GitHub deployment. It checks the empty dedicated project and Access, preserves the existing Worker configuration, deploys the code, compares the deployed HTML asset fingerprints to the local staging build, and verifies the live account-export API and stale-account protection using two isolated synthetic signup-link sessions. It removes only its own disposable test accounts and then runs the human Turnstile sign-in and deletion test. No real email is sent. If deployment succeeded and a later test was interrupted, append `--verify-only` to recheck the deployed version against the existing local staging build without uploading again. Never rerun while test fixtures remain; inspect only the named synthetic test accounts. Run the read-only operations check after the cron has had time to record its first heartbeat. Public launch stays locked.
+
 ### Enable real Turnstile in private staging
 
 Keep Cloudflare Access enabled for all traffic and the database empty. Complete the base hosted smoke test **before** enabling CAPTCHA. Deploy the updated application with `release:staging` first, which now preserves the four required secrets and the optional `TURNSTILE_SITE_KEY` and `RENEWAL_DELIVERY_PAUSED` when present. It still refuses unexpected secrets, including Brevo.
