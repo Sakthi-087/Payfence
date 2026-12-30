@@ -14,6 +14,8 @@ export const files=['roles.sql','schema.sql','data.sql','history_schema.sql','hi
 const CHECKS=['rls_enabled','owner_policies_present','private_tables_restricted','anonymous_owner_tables_restricted','private_rpcs_restricted','quota_constraints_present','quota_trigger_enabled','protected_columns','cascade_constraints_present','quota_data_valid','subscription_owners_valid','preference_owners_valid','outbox_owners_valid'];
 const COUNTS=['auth_users','auth_identities','subscriptions','preferences','outbox','heartbeat_rows','pending','sending','sent','failed','uncertain','cancelled','email_opt_ins'];
 const baseMigrations=['20261229074034','20261229074316','20261230024836','20261230030025'];
+const budgetMigration='20261230180000';
+const checksV2=[...CHECKS,'budget_valid'],countsV2=[...COUNTS,'budget_day_epoch','budget_reserved'];
 const MAX_JSON=64*1024;
 const refOK=v=>typeof v==='string'&&/^[a-z0-9]{20}$/.test(v);
 const shaOK=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v);
@@ -24,21 +26,23 @@ const utc=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.tes
 const exactKeys=(o,keys)=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 const fail=()=>{throw Error('Backup verification failed. No plaintext or credentials printed.');};
 export function validateInventory(v){
- if(!exactKeys(v,['format','captured_at','checks','migrations','counts'])||v.format!=='payfence-recovery-inventory-v1'||!utc(v.captured_at)||
-    !exactKeys(v.checks,CHECKS)||!CHECKS.every(k=>v.checks[k]===true)||
+ const v2=v?.format==='payfence-recovery-inventory-v2';
+ const checks=v2?checksV2:CHECKS,counts=v2?countsV2:COUNTS;
+ if(!exactKeys(v,['format','captured_at','checks','migrations','counts'])||(!v2&&v.format!=='payfence-recovery-inventory-v1')||!utc(v.captured_at)||
+    !exactKeys(v.checks,checks)||!checks.every(k=>v.checks[k]===true)||
     !Array.isArray(v.migrations)||v.migrations.length>1000||v.migrations.some(x=>typeof x!=='string'||!/^\d{14}$/.test(x))||
     v.migrations.some((x,i)=>i>0&&x<=v.migrations[i-1])||!baseMigrations.every(x=>v.migrations.includes(x))||
-    !exactKeys(v.counts,COUNTS)||!COUNTS.every(k=>nat(v.counts[k])))fail();
+    v.migrations.includes(budgetMigration)!==v2||!exactKeys(v.counts,counts)||!counts.every(k=>nat(v.counts[k])))fail();
  const c=v.counts;
  if(c.preferences>c.auth_users||c.subscriptions/1000>c.auth_users||c.email_opt_ins>c.preferences||c.heartbeat_rows>1||
-   c.pending+c.sending+c.sent+c.failed+c.uncertain+c.cancelled!==c.outbox)fail();
+   c.pending+c.sending+c.sent+c.failed+c.uncertain+c.cancelled!==c.outbox||v2&&c.budget_reserved>100)fail();
  return v;
 }
 export function compareInventory(source,restored){
  validateInventory(source);validateInventory(restored);
- return Date.parse(restored.captured_at)>=Date.parse(source.captured_at)&&
+ return source.format===restored.format&&Date.parse(restored.captured_at)>=Date.parse(source.captured_at)&&
    source.migrations.length===restored.migrations.length&&source.migrations.every((v,i)=>v===restored.migrations[i])&&
-   COUNTS.every(k=>source.counts[k]===restored.counts[k]);
+   Object.keys(source.counts).every(k=>source.counts[k]===restored.counts[k]);
 }
 export function validateManifest(m,expectedRef,expectedSigner){
  if(!exactKeys(m,['format','source_ref','commit','recipient','signer','captured_at','sealed_at','files'])||

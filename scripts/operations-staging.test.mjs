@@ -58,3 +58,12 @@ test('edge requires all routes protected, exact liveness, and disabled hosted em
  await assert.rejects(verifyOperationsEdge(target,'synthetic-token',fakeEdge({badHealth:true})));
  await assert.rejects(verifyOperationsEdge(target,'synthetic-token',fakeEdge({email:true})));
 });
+
+test('pilot budget warns at 80% and exhaustion, only exposes safe counters, and rejects inconsistent metrics',()=>{
+ const make=reserved=>[{...clean,budget_limit:100,budget_reserved:reserved,private:'never output'}];
+ assert.equal(assessOperations(make(79),'disabled').ok,true);
+ assert.match(assessOperations(make(80),'disabled').issues[0],/80%/);
+ assert.match(assessOperations(make(100),'disabled').issues[0],/exhausted/);
+ assert.deepEqual(assessOperations(make(100),'disabled').snapshot,{...clean,budget_limit:100,budget_reserved:100});
+ for(const bad of [make(-1),make(101),[{...clean,budget_limit:100}],[{...clean,budget_reserved:1}],[{...clean,budget_limit:200,budget_reserved:1}]])assert.throws(()=>assessOperations(bad,'disabled'));
+});

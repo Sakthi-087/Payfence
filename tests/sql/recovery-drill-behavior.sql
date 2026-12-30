@@ -37,9 +37,11 @@ begin
  if exists(select 1 from public.claim_renewal(sent)) or exists(select 1 from public.claim_renewal(uncertain)) then raise exception 'Restored terminal renewal was reclaimed'; end if;
  if exists(select 1 from public.claim_renewal(pending)) then raise exception 'Restored opt-out was ignored'; end if;
  if not exists(select 1 from public.reminder_outbox where id=pending and state='cancelled') then raise exception 'Restored queued reminder not cancelled'; end if;
+ if (select reserved from public.renewal_delivery_budget where singleton)<>1 then raise exception 'Restored terminal or opted-out claim consumed capacity'; end if;
  reset role;
  delete from auth.users where id=a;
  if exists(select 1 from public.subscriptions where user_id=a) or exists(select 1 from public.preferences where user_id=a) or exists(select 1 from public.reminder_outbox where user_id=a) or exists(select 1 from auth.identities where user_id=a) then raise exception 'Restored account cascade failed'; end if;
+ if (select reserved from public.renewal_delivery_budget where singleton)<>1 then raise exception 'Restored account deletion refunded capacity'; end if;
  if not exists(select 1 from public.subscriptions where user_id=b) then raise exception 'Cascade affected other account'; end if;
 end $$;
 rollback;

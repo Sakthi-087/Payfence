@@ -25,3 +25,13 @@ test('signed manifest requires exactly six files, correct source and expected si
  assert.throws(()=>validateManifest(m,ref,'C'.repeat(64)));
  for(const v of [{...m,files:{...m.files,'secret.txt':m.files['data.sql']}},{...m,files:{...m.files,'data.sql':{bytes:0,sha256:'a'.repeat(64)}}},{...m,files:{...m.files,'schema.sql':{bytes:5,sha256:'bad'}}}])assert.throws(()=>validateManifest(v,ref,fingerprint));
 });
+
+test('v2 inventory preserves exact reservation count and day; old v1 cannot describe budget migration',()=>{
+ const i=fixtureInventory();
+ assert.equal(compareInventory(i,{...i,counts:{...i.counts,budget_reserved:0}}),false);
+ assert.equal(compareInventory(i,{...i,counts:{...i.counts,budget_day_epoch:i.counts.budget_day_epoch+1}}),false);
+ assert.throws(()=>validateInventory({...i,counts:{...i.counts,budget_reserved:101}}));
+ assert.throws(()=>validateInventory({...i,checks:{...i.checks,budget_valid:false}}));
+ const old=structuredClone(i);old.format='payfence-recovery-inventory-v1';delete old.checks.budget_valid;delete old.counts.budget_day_epoch;delete old.counts.budget_reserved;
+ assert.throws(()=>validateInventory(old));old.migrations.pop();assert.deepEqual(validateInventory(old),old);assert.equal(compareInventory(old,i),false);
+});

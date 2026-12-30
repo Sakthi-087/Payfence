@@ -15,3 +15,6 @@ insert into public.reminder_outbox(id,subscription_id,user_id,renewal_date,lead_
  ('00000000-0000-4000-8000-000000000032','00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000001',(now() at time zone 'utc')::date-1,3,'uncertain',null,1),
  ('00000000-0000-4000-8000-000000000033','00000000-0000-4000-8000-000000000022','00000000-0000-4000-8000-000000000002',(now() at time zone 'utc')::date,7,'pending',null,0);
 select public.record_renewal_schedule(now(),'success',1);
+
+-- Simulate the reservation for the fictional prior provider attempt.
+update public.renewal_delivery_budget set reserved=1 where singleton;

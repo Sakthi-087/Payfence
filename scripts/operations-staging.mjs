@@ -26,9 +26,14 @@ export function assessOperations(rows,expected){
    s.overdue_pending>s.pending||s.stale_sending>s.sending||
    (s.scheduler_state===null?s.scheduler_age_seconds!==null:!natural(s.scheduler_age_seconds))||
    (s.scheduler_state==='success'?(!natural(s.scheduler_published)||s.scheduler_published>500):s.scheduler_published!==null))throw Error('Invalid operations snapshot.');
+ const hasBudget=Object.hasOwn(s,'budget_limit')||Object.hasOwn(s,'budget_reserved');
+ if(hasBudget&&(s.budget_limit!==100||!natural(s.budget_reserved)||s.budget_reserved>s.budget_limit))throw Error('Invalid delivery budget snapshot.');
  const snapshot={scheduler_state:s.scheduler_state,scheduler_age_seconds:s.scheduler_age_seconds,scheduler_published:s.scheduler_published};
  for(const k of counters)snapshot[k]=s[k];
+ if(hasBudget){snapshot.budget_limit=s.budget_limit;snapshot.budget_reserved=s.budget_reserved;}
  const issues=[];
+ if(hasBudget&&s.budget_reserved>=s.budget_limit)issues.push('Daily renewal delivery budget exhausted; eligible reminders may be deferred. Review demand and provider quota.');
+ else if(hasBudget&&s.budget_reserved>=80)issues.push('Daily renewal delivery budget is at least 80% reserved. Review demand and provider quota.');
  if(snapshot.scheduler_state===null)issues.push('No hosted scheduler heartbeat recorded.');
  else{
   if(snapshot.scheduler_age_seconds>2700)issues.push('Scheduler heartbeat older than 45 minutes.');
@@ -79,6 +84,7 @@ async function main(){
  console.log('PASS Protected staging health and configuration; email delivery disabled');
  const result=assessOperations(await readOperationsSnapshot(env),target.expected);
  console.log(JSON.stringify(result.snapshot,null,2));
+ if(!Object.hasOwn(result.snapshot,'budget_limit'))console.log('NOTE Delivery budget metrics are not installed on this staging schema yet.');
  for(const issue of result.issues)console.error('CHECK: '+issue);
  if(!result.ok){process.exitCode=1;return;}
  console.log('PASS Private operations snapshot meets the expected staging state.');

@@ -40,7 +40,17 @@ for migration in "${migrations[@]}"; do
   version=${migration##*/}; version=${version%%_*}; [[ $version =~ ^[0-9]+$ ]] || exit 2
   sql source -q --single-transaction -f "$migration" -c "insert into supabase_migrations.schema_migrations values ('$version');"
 done
-sql source -q -f "$root/tests/sql/staging_quota.sql" -f "$root/tests/sql/staging_operations.sql"
+sql source -q -f "$root/tests/sql/staging_quota.sql" -f "$root/tests/sql/staging_operations.sql" -f "$root/tests/sql/staging_budget.sql"
+# Two independent sessions contend for the final available reservation.
+sql source -q -f "$root/tests/sql/recovery-budget-race-setup.sql"
+sql source -qAt -c "begin; set local role service_role; select count(*) from public.claim_renewal('00000000-0000-4000-8000-000000000093'); select pg_sleep(0.2); commit;" > "$tmp/race-a" &
+first=$!
+sql source -qAt -c "begin; set local role service_role; select count(*) from public.claim_renewal('00000000-0000-4000-8000-000000000094'); select pg_sleep(0.2); commit;" > "$tmp/race-b" &
+second=$!
+wait "$first"; wait "$second"
+[[ $(cat "$tmp/race-a" "$tmp/race-b" | grep -E '^[01]$' | sort | tr -d '\n') == 01 ]]
+sql source -q -f "$root/tests/sql/recovery-budget-race-verify.sql"
+echo 'PASS Two concurrent PostgreSQL claims competed for the last daily reservation; exactly one succeeded.'
 sql source -q -f "$root/tests/sql/recovery-drill-fixtures.sql"
 sql source -At -f "$root/docs/recovery-inventory.sql" > "$tmp/source-inventory.json"
 sql source -At -f "$root/tests/sql/recovery-drill-content.sql" > "$tmp/source-content.json"
@@ -55,11 +65,12 @@ p = pathlib.Path(sys.argv[1])
 a=json.loads((p/'source-inventory.json').read_text()); b=json.loads((p/'restored-inventory.json').read_text())
 for d in (a,b):
     assert d.pop('captured_at'), 'No capture timestamp'
-    assert len(d['checks']) == 13 and all(v is True for v in d['checks'].values()), 'Recovery invariants failed'
-    assert d['counts']==dict(auth_users=2,auth_identities=2,subscriptions=2,preferences=2,outbox=3,heartbeat_rows=1,pending=1,sending=0,sent=1,failed=0,uncertain=1,cancelled=0,email_opt_ins=1), 'Unexpected fixture counts'
+    assert len(d['checks']) == 14 and all(v is True for v in d['checks'].values()), 'Recovery invariants failed'
+    assert d['counts']['budget_day_epoch'] > 0 and d['counts']['budget_reserved']==1, 'Budget not captured'
+    assert {k:v for k,v in d['counts'].items() if not k.startswith('budget_')}==dict(auth_users=2,auth_identities=2,subscriptions=2,preferences=2,outbox=3,heartbeat_rows=1,pending=1,sending=0,sent=1,failed=0,uncertain=1,cancelled=0,email_opt_ins=1), 'Unexpected fixture counts'
 assert a==b, 'Restored inventory differs'
 assert json.loads((p/'source-content.json').read_text()) == json.loads((p/'restored-content.json').read_text()), 'Restored fixture rows differ'
-print('PASS All 13 inventory checks, migration history and exact synthetic rows restored')
+print('PASS All 14 inventory checks, migration history and exact synthetic rows restored')
 PY
 sql restored -q -f "$root/tests/sql/recovery-drill-behavior.sql"
 sql restored -At -f "$root/tests/sql/recovery-drill-content.sql" > "$tmp/after-content.json"

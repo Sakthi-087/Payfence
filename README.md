@@ -128,7 +128,7 @@ The test refuses a public URL or a nonempty database/Auth project. It checks the
 
 ## Backup and disaster recovery
 
-See the [disaster recovery runbook](docs/disaster-recovery.md). The read-only [recovery inventory SQL](docs/recovery-inventory.sql) checks the installed schema, private privileges and aggregate records. Local `backup:seal` and `backup:verify` commands protect the official Supabase logical export files with OpenSSL CMS encryption and an independently trusted signed manifest. `npm run test:backup-drill` runs a disposable synthetic encryption/integrity round trip (requires OpenSSL 3; no provider calls). The tools do not dump a database, execute SQL, restore a project or automatically schedule backups. A separate isolated provider backup/restore rehearsal and reconciliation review remain mandatory before production.
+See [cost and alert controls](docs/cost-and-alerts.md) for the new pilot daily renewal budget and provider monitoring requirements. See the [disaster recovery runbook](docs/disaster-recovery.md). The read-only [recovery inventory SQL](docs/recovery-inventory.sql) checks the installed schema, private privileges and aggregate records. Local `backup:seal` and `backup:verify` commands protect the official Supabase logical export files with OpenSSL CMS encryption and an independently trusted signed manifest. `npm run test:backup-drill` runs a disposable synthetic encryption/integrity round trip (requires OpenSSL 3; no provider calls). The tools do not dump a database, execute SQL, restore a project or automatically schedule backups. A separate isolated provider backup/restore rehearsal and reconciliation review remain mandatory before production.
 
 ## Private staging operations check
 

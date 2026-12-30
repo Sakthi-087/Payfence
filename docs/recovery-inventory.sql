@@ -7,10 +7,10 @@ relations as (
   select c.oid,c.relname,c.relrowsecurity
   from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace
   where n.nspname='public' and c.relkind='r'
-    and c.relname in ('subscriptions','preferences','reminder_outbox','renewal_scheduler_health')
+    and c.relname in ('subscriptions','preferences','reminder_outbox','renewal_scheduler_health','renewal_delivery_budget')
 ),
 private_tables as (
-  select oid from relations where relname in ('reminder_outbox','renewal_scheduler_health')
+  select oid from relations where relname in ('reminder_outbox','renewal_scheduler_health','renewal_delivery_budget')
 ),
 private_rpcs as (
   select pg_catalog.to_regprocedure(signature)::oid as oid
@@ -20,13 +20,13 @@ private_rpcs as (
 ),
 checks as (
   select
-    (select count(*)=4 and bool_and(relrowsecurity) from relations) as rls_enabled,
+    (select count(*)=5 and bool_and(relrowsecurity) from relations) as rls_enabled,
     (select count(*)=2 from pg_catalog.pg_policies where schemaname='public'
        and ((tablename='subscriptions' and policyname='subscriptions_owner')
          or (tablename='preferences' and policyname='preferences_owner'))
        and cmd='ALL' and roles=array['authenticated']::name[]
        and qual is not null and with_check is not null) as owner_policies_present,
-    (select count(*)=2 and bool_and(not has_table_privilege('anon',oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+    (select count(*)=3 and bool_and(not has_table_privilege('anon',oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
       and not has_table_privilege('authenticated',oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
       and not has_any_column_privilege('anon',oid,'SELECT,INSERT,UPDATE')
       and not has_any_column_privilege('authenticated',oid,'SELECT,INSERT,UPDATE')) from private_tables) as private_tables_restricted,
@@ -50,10 +50,14 @@ checks as (
     not exists(select 1 from public.subscriptions s left join auth.users u on u.id=s.user_id where u.id is null) as subscription_owners_valid,
     not exists(select 1 from public.preferences p left join auth.users u on u.id=p.user_id where u.id is null) as preference_owners_valid,
     not exists(select 1 from public.reminder_outbox o left join public.subscriptions s on s.id=o.subscription_id
-      left join auth.users u on u.id=o.user_id where s.id is null or u.id is null or s.user_id<>o.user_id) as outbox_owners_valid
+      left join auth.users u on u.id=o.user_id where s.id is null or u.id is null or s.user_id<>o.user_id) as outbox_owners_valid,
+    (select count(*)=1 and bool_and(singleton and reserved between 0 and 100 and budget_day>=date '1970-01-01') from public.renewal_delivery_budget)
+      and exists(select 1 from pg_catalog.pg_constraint where conrelid='public.renewal_delivery_budget'::regclass and conname='renewal_delivery_budget_reserved_check' and convalidated)
+      and not has_table_privilege('service_role','public.renewal_delivery_budget','INSERT,UPDATE,DELETE,TRUNCATE')
+      and not has_any_column_privilege('service_role','public.renewal_delivery_budget','INSERT,UPDATE') as budget_valid
 )
 select jsonb_build_object(
-  'format','payfence-recovery-inventory-v1',
+  'format','payfence-recovery-inventory-v2',
   'captured_at',to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
   'checks',to_jsonb(checks),
   'migrations',coalesce((select jsonb_agg(version order by version) from supabase_migrations.schema_migrations),'[]'::jsonb),
@@ -70,6 +74,8 @@ select jsonb_build_object(
     'failed',(select count(*) from public.reminder_outbox where state='failed'),
     'uncertain',(select count(*) from public.reminder_outbox where state='uncertain'),
     'cancelled',(select count(*) from public.reminder_outbox where state='cancelled'),
-    'email_opt_ins',(select count(*) from public.preferences where email_reminders)
+    'email_opt_ins',(select count(*) from public.preferences where email_reminders),
+    'budget_day_epoch',(select budget_day-date '1970-01-01' from public.renewal_delivery_budget where singleton),
+    'budget_reserved',(select reserved from public.renewal_delivery_budget where singleton)
   )
 ) as inventory from checks;
