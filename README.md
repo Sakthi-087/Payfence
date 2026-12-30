@@ -182,3 +182,15 @@ Workspace navigation includes a keyboard skip link, page-heading focus and modal
 The account Worker requires canonical HTTPS provider/application origins (loopback HTTP is allowed only for local application development); it rejects alternate API hostnames and mismatched mutation origins. SDK requests stay on the configured Supabase origin, refuse redirects and use per-request timeouts. Browser API requests also refuse redirects. Rate limits and provider outages are distinct from invalid credentials: a temporary failure does not clear refresh cookies or turn a user's session into a signed-out state. Sign-out hides account data immediately and waits for an in-flight same-tab refresh. Local cookies are cleared even if provider revocation cannot be confirmed; interrupted sign-out has a retry screen. Supabase-issued access JWTs can remain valid until expiry, so local logout is not instantaneous revocation of all copied tokens.
 
 The Worker rejects incomplete subscription lists, validates persisted records and checks scheduled/claimed renewal payloads before queue or email operations. The dashboard rejects malformed subscription and consent responses instead of inventing empty records or defaults. The existing 1,000-record application limit is not a transactional database quota. A direct-API/concurrent-write cap, provider-side Auth security settings, live staging validation, rate-limit verification, and independent security review remain launch requirements. See [production operations](docs/production-operations.md).
+
+
+### Reserve private production resources (no app deployment)
+
+After the production database exists and the Cloudflare account/plan is reviewed, use the local authenticated Wrangler session:
+
+```sh
+npm run reserve:production -- --check CLOUDFLARE_ACCOUNT_ID
+npm run reserve:production -- --confirm-private-production-reservation CLOUDFLARE_ACCOUNT_ID
+```
+
+The first command is read-only. Only use the second when the check reports all three names available. It creates a new undeployed Worker record (`payfence`) with both URL settings disabled and two paused unbound queues. It refuses existing names, ambiguous inventories, unrelated accounts and unexpected resulting states. Existing staging is not modified. If the operation partially succeeds, run only `--check` and inspect the dashboard; never delete or reuse a collision automatically. It captures the documented Wrangler auth token privately in memory (no token or raw provider response is printed or persisted); no Supabase or Brevo credentials are needed. No application code, asset, secret, route, schedule, consumer, message or billing change is requested. See [production setup](docs/production-setup.md). Production deployment remains locked.
