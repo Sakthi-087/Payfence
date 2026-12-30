@@ -18,12 +18,12 @@ async function request(path:string,method='GET',body?:unknown,cookie?:string,bin
  const headers=new Headers({Origin:env.APP_ORIGIN!});if(body!==undefined)headers.set('Content-Type','application/json');if(cookie)headers.set('Cookie',cookie);
  return worker.fetch(new Request(env.APP_ORIGIN+'/api/'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)}),bindings,ctx);
 }
-type Call={url:string;method:string;headers:Headers;body:unknown};
+type Call={url:string;method:string;headers:Headers;body:unknown;redirect?:RequestRedirect};
 function mockProvider(handler:(c:Call)=>Response|Promise<Response>){
  const calls:Call[]=[];
  vi.stubGlobal('fetch',vi.fn(async(input:string|URL|Request,init?:RequestInit)=>{
   const url=input instanceof Request?input.url:String(input);
-  const call={url,method:init?.method||'GET',headers:new Headers(init?.headers),body:typeof init?.body==='string'?JSON.parse(init.body):undefined};calls.push(call);
+  const call={url,method:init?.method||'GET',redirect:init?.redirect,headers:new Headers(init?.headers),body:typeof init?.body==='string'?JSON.parse(init.body):undefined};calls.push(call);
   return handler(call);
  }));
  return calls;
@@ -40,7 +40,7 @@ describe('Worker auth against simulated Supabase responses',()=>{
   expect(cookies).toHaveLength(2);
   for(const cookie of cookies){expect(cookie).toContain('HttpOnly');expect(cookie).toContain('Secure');expect(cookie).toContain('SameSite=Lax');expect(cookie).toContain('Path=/api');}
   expect(calls[0].url).toContain('/auth/v1/token?grant_type=password');
-  expect(calls[0].headers.get('apikey')).toBe(env.SUPABASE_PUBLISHABLE_KEY);
+  expect(calls[0].headers.get('apikey')).toBe(env.SUPABASE_PUBLISHABLE_KEY);expect(calls[0].redirect).toBe('error');
  });
  it('rejects an unconfirmed email despite provider session response',async()=>{
   mockProvider(()=>json({...session,user:{...user,email_confirmed_at:null}}));
@@ -76,7 +76,7 @@ describe('Worker auth against simulated Supabase responses',()=>{
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({email:user.email});
   expect(calls[0].headers.get('Authorization')).toBe('Bearer test-access');
-  expect(calls[0].headers.get('apikey')).toBe(env.SUPABASE_PUBLISHABLE_KEY);
+  expect(calls[0].headers.get('apikey')).toBe(env.SUPABASE_PUBLISHABLE_KEY);expect(calls[0].redirect).toBe('error');
  });
 });
 
@@ -228,10 +228,102 @@ describe('renewal delivery against simulated providers',()=>{
   expect(calls).toHaveLength(0);expect(sendBatch).not.toHaveBeenCalled();
  });
  it('chunks due renewal records into queue batches',async()=>{
-  const rows=Array.from({length:201},(_,i)=>({id:String(i)}));
+  const rows=Array.from({length:201},(_,i)=>({id:'00000000-0000-4000-8000-'+String(i).padStart(12,'0')}));
   mockProvider(()=>json(rows));
   const sendBatch=vi.fn().mockResolvedValue(undefined);
   await scheduleRenewals({...env,RENEWALS:{sendBatch} as unknown as Queue<{id:string}>});
   expect(sendBatch.mock.calls.map(args=>args[0].length)).toEqual([100,100,1]);
+ });
+});
+
+describe('production authentication failure boundaries',()=>{
+ const credentials={email:user.email,password:'synthetic-password'};
+ it.each([['over_request_rate_limit',429,429],['request_timeout',400,503],['unexpected_failure',500,503]] as const)('distinguishes auth provider failure %s from bad credentials',async(code,providerStatus,wanted)=>{
+  mockProvider(()=>json({code,message:'private provider details'},providerStatus));
+  for(const path of ['auth/login','auth/signup','auth/forgot','session']){
+   const r=await request(path,path==='session'?'GET':'POST',path==='session'?undefined:credentials,path==='session'?'pf_access=test-access':undefined);
+   expect(r.status,path).toBe(wanted);
+   expect(r.headers.getSetCookie()).toHaveLength(0);
+   expect(await r.text()).not.toContain('private provider details');
+  }
+ });
+ it.each([['over_request_rate_limit',429,429],['request_timeout',400,503],['validation_failed',400,503]] as const)('does not erase refresh cookies on non-session provider failures: %s',async(code,status,wanted)=>{
+  mockProvider(()=>json({code,message:'Private provider details'},status));
+  const r=await request('auth/refresh','POST',undefined,'pf_refresh=synthetic-refresh');
+  expect(r.status).toBe(wanted);
+  expect(r.headers.getSetCookie()).toHaveLength(0);
+  expect(await r.text()).not.toContain('Private provider details');
+ });
+ it('preserves an email-link outage as unavailable, not an invalid link',async()=>{
+  mockProvider(()=>json({code:'request_timeout',message:'Confidential provider information'},400));
+  const r=await request('auth/confirm?token_hash=synthetic-secret&type=recovery');
+  expect(r.status).toBe(302);
+  expect(r.headers.get('location')).toBe(env.APP_ORIGIN+'/?auth=unavailable');
+  expect(r.headers.getSetCookie()).toHaveLength(0);
+ });
+ it('signs out the local session and clears both cookies on confirmed revocation',async()=>{
+  const calls=mockProvider(()=>new Response(null,{status:204}));
+  const r=await request('auth/logout','POST',undefined,'pf_access=test-access; pf_refresh=test-refresh');
+  expect(r.status).toBe(200);expect(await r.json()).toEqual({ok:true,revocationConfirmed:true});
+  expect(calls).toHaveLength(1);expect(calls[0].url).toContain('/auth/v1/logout?scope=local');
+  expect(calls[0].headers.get('Authorization')).toBe('Bearer test-access');
+  expect(r.headers.getSetCookie()).toHaveLength(2);expect(r.headers.getSetCookie().every(c=>c.includes('Max-Age=0'))).toBe(true);
+ });
+ it('clears device cookies but does not claim remote revocation during an outage',async()=>{
+  const calls=mockProvider(()=>json({code:'unexpected_failure',message:'Private details'},500));
+  const r=await request('auth/logout','POST',undefined,'pf_access=test-access; pf_refresh=test-refresh');
+  expect(r.status).toBe(200);expect(await r.json()).toEqual({ok:true,revocationConfirmed:false});
+  expect(calls).toHaveLength(1);
+  expect(r.headers.getSetCookie()).toHaveLength(2);expect(r.headers.getSetCookie().every(c=>c.includes('Max-Age=0'))).toBe(true);
+ });
+ it('attempts revocation through a fresh access token when the previous access token is expired',async()=>{
+  const calls=mockProvider(c=>{
+   if(c.url.includes('/auth/v1/token?grant_type=refresh_token'))return json(session);
+   if(c.headers.get('Authorization')==='Bearer expired-token')return json({code:'bad_jwt',message:'Expired JWT'},401);
+   return new Response(null,{status:204});
+  });
+  const r=await request('auth/logout','POST',undefined,'pf_access=expired-token; pf_refresh=test-refresh');
+  expect(await r.json()).toEqual({ok:true,revocationConfirmed:true});
+  expect(calls).toHaveLength(3);
+  expect(calls[2].headers.get('Authorization')).toBe('Bearer test-access');
+  expect(r.headers.getSetCookie().every(c=>c.includes('Max-Age=0'))).toBe(true);
+ });
+ it('allows local cookie clearing even when provider configuration is missing',async()=>{
+  const calls=mockProvider(()=>{throw Error('Should not contact provider');});
+  const r=await request('auth/logout','POST',undefined,'pf_access=test-access',{APP_ORIGIN:env.APP_ORIGIN});
+  expect(await r.json()).toEqual({ok:true,revocationConfirmed:false});
+  expect(calls).toHaveLength(0);expect(r.headers.getSetCookie()).toHaveLength(2);
+ });
+ it('will not present a truncated database list as a complete account',async()=>{
+  const calls=mockProvider(c=>{
+   if(c.url.endsWith('/auth/v1/user'))return json(user);
+   return new Response('[]',{status:200,headers:{'Content-Type':'application/json','Content-Range':'*/1001'}});
+  });
+  const r=await request('subscriptions','GET',undefined,'pf_access=test-access');
+  expect(r.status).toBe(503);
+  expect(calls[1].headers.get('Prefer')).toContain('count=exact');
+ });
+ it('accepts an explicitly complete empty account',async()=>{
+  mockProvider(c=>{
+   if(c.url.endsWith('/auth/v1/user'))return json(user);
+   return new Response('[]',{status:200,headers:{'Content-Type':'application/json','Content-Range':'*/0'}});
+  });
+  const r=await request('subscriptions','GET',undefined,'pf_access=test-access');
+  expect(r.status).toBe(200);expect(await r.json()).toEqual({items:[]});
+ });
+});
+
+describe('renewal queue validates upstream records before external delivery',()=>{
+ const id='00000000-0000-4000-8000-000000000099';
+ const valid={id,email:'fixture@example.com',merchant:'Fictional subscription',amount:10,currency:'INR',renewal_date:'2027-01-02'};
+ it.each([null,{},[{...valid,id:'00000000-0000-4000-8000-000000000098'}],[{...valid,email:null}],[valid,valid]])('never delivers malformed claim %#',async(value)=>{
+  const calls=mockProvider(()=>json(value));
+  await expect(processRenewal(env,id)).rejects.toThrow('Invalid renewal claim');
+  expect(calls).toHaveLength(1);
+ });
+ it('does not publish any batch when a scheduled response has an invalid record',async()=>{
+  const sendBatch=vi.fn();mockProvider(()=>json([{id},{id:'invalid'}]));
+  await expect(scheduleRenewals({...env,RENEWALS:{sendBatch} as unknown as Queue<{id:string}>})).rejects.toThrow('Renewal enqueue failed');
+  expect(sendBatch).not.toHaveBeenCalled();
  });
 });

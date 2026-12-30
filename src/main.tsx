@@ -22,11 +22,11 @@ class DashboardBoundary extends React.Component<{children:React.ReactNode},{fail
 }
 function Auth({config,onDone,onDemo,recovery}:{config:Config;onDone:(email:string)=>void;onDemo:()=>void;recovery:boolean}){
  const[mode,setMode]=useState<'login'|'signup'|'forgot'|'recovery'>(recovery?'recovery':'login');
- const[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[captcha,setCaptcha]=useState(''),[captchaNonce,setCaptchaNonce]=useState(0),[showPassword,setShowPassword]=useState(false),[invalidLink,setInvalidLink]=useState(new URLSearchParams(location.search).get('auth')==='invalid');
- const switchMode=(m:typeof mode)=>{setMode(m);setMessage('');setError('');setCaptcha('');setShowPassword(false);setInvalidLink(false);setCaptchaNonce(n=>n+1);};
+ const[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[captcha,setCaptcha]=useState(''),[captchaNonce,setCaptchaNonce]=useState(0),[showPassword,setShowPassword]=useState(false),[invalidLink,setInvalidLink]=useState(new URLSearchParams(location.search).get('auth')==='invalid'),[unavailableLink,setUnavailableLink]=useState(new URLSearchParams(location.search).get('auth')==='unavailable');
+ const switchMode=(m:typeof mode)=>{setMode(m);setMessage('');setError('');setCaptcha('');setShowPassword(false);setInvalidLink(false);setUnavailableLink(false);setCaptchaNonce(n=>n+1);};
  async function submit(e:React.FormEvent<HTMLFormElement>){
   e.preventDefault();if(busy||!config.configured||config.turnstileSiteKey&&mode!=='recovery'&&!captcha)return;
-  setBusy(true);setError('');setMessage('');setInvalidLink(false);
+  setBusy(true);setError('');setMessage('');setInvalidLink(false);setUnavailableLink(false);
   const x=Object.fromEntries(new FormData(e.currentTarget));
   try{
    if(mode==='recovery'){await api('auth/password','POST',{password:x.password});const ses=await service.session();onDone(ses.email);}
@@ -59,7 +59,7 @@ function Auth({config,onDone,onDemo,recovery}:{config:Config;onDone:(email:strin
     <h2 id="auth-heading">{mode==='login'?'Welcome back':mode==='signup'?'Create your account':mode==='forgot'?'Recover your account':'Choose a new password'}</h2>
     <p className="muted mt-2">{mode==='forgot'?'We’ll send a secure recovery link if the account exists.':mode==='signup'?'Get started with a verified email and a secure password.':mode==='recovery'?'Enter a new password for your PayFence account.':'Sign in to your renewal tracker.'}</p>
     {!config.configured&&<div className="notice mt-4">Account services are not configured here. Explore the fictional sample below without entering personal information.</div>}
-    {invalidLink&&<div className="error mt-4" role="alert">This email link is invalid or expired. Return to sign in or request a new recovery link.</div>}
+    {unavailableLink&&<div className="error mt-4" role="alert">Account service temporarily unavailable. Reopen the original email link later or request a fresh link.</div>}{invalidLink&&<div className="error mt-4" role="alert">This email link is invalid or expired. Return to sign in or request a new recovery link.</div>}
     <form onSubmit={submit} className="space-y-4 mt-5" aria-labelledby="auth-heading">
      {mode!=='recovery'&&<label className="field">Email<input name="email" type="email" autoComplete="email" required placeholder="you@example.com"/></label>}
      {mode!=='forgot'&&<div className="field"><label htmlFor="auth-password">Password</label><div className="password-field"><input id="auth-password" name="password" type={showPassword?'text':'password'} minLength={12} maxLength={128} autoComplete={mode==='login'?'current-password':'new-password'} required placeholder={mode==='login'?'Enter your password':'At least 12 characters'}/><button type="button" className="password-toggle" aria-label={showPassword?'Hide password':'Show password'} aria-pressed={showPassword} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff size={19} aria-hidden="true"/>:<Eye size={19} aria-hidden="true"/>}</button></div></div>}
@@ -81,7 +81,7 @@ function Auth({config,onDone,onDemo,recovery}:{config:Config;onDone:(email:strin
 }
 
 function App(){
- const[config,setConfig]=useState<Config|null>(null),[email,setEmail]=useState(''),[demo,setDemo]=useState(false),[recovery,setRecovery]=useState(new URLSearchParams(location.search).get('auth')==='recovery'),[error,setError]=useState(''),[bootFailed,setBootFailed]=useState(false),[attempt,setAttempt]=useState(0);
+ const[config,setConfig]=useState<Config|null>(null),[email,setEmail]=useState(''),[demo,setDemo]=useState(false),[recovery,setRecovery]=useState(new URLSearchParams(location.search).get('auth')==='recovery'),[error,setError]=useState(''),[bootFailed,setBootFailed]=useState(false),[attempt,setAttempt]=useState(0),[logoutState,setLogoutState]=useState<'idle'|'pending'|'failed'>('idle');
  useEffect(()=>{
   let active=true;
   (async()=>{
@@ -109,8 +109,22 @@ function App(){
    {bootFailed?<><h1>Unable to connect</h1><p role="alert" className="muted">Check your internet connection and try again. PayFence needs a secure connection to load your account.</p><Button className="mt-4" onClick={()=>{setBootFailed(false);setAttempt(n=>n+1);}}>Retry connection</Button></>:<><div className="launch-spinner" aria-hidden="true"/><h1>Loading PayFence…</h1><p role="status" className="muted">Checking your secure session.</p></>}
   </section>
  </main>;
- async function exit(){if(!demo&&email)try{await api('auth/logout','POST');}catch(e){setError((e as Error).message);return;}qc.clear();setDemo(false);setEmail('');setRecovery(false);history.replaceState({},'',location.pathname);}
+ async function exit(){
+  if(logoutState==='pending')return;
+  // Hide account data immediately, even when the network is interrupted.
+  // Never claim sign-out until we have a valid response clearing HttpOnly cookies.
+  qc.clear();setError('');
+  if(!demo&&email){
+   setLogoutState('pending');
+   try{
+    const result=await service.logout();
+    if(!result.revocationConfirmed)setError('Signed out on this device. Server session revocation could not be confirmed.');
+   }catch{setLogoutState('failed');return;}
+  }
+  setDemo(false);setEmail('');setRecovery(false);setLogoutState('idle');history.replaceState({},'',location.pathname);
+ }
+ if(logoutState!=='idle')return <main className="launch-screen"><div className="launch-brand">{brand}</div><section className="launch-content" aria-busy={logoutState==='pending'}>{logoutState==='pending'?<><div className="launch-spinner" aria-hidden="true"/><h1>Signing out…</h1><p role="status" className="muted">Closing your account session.</p></>:<><h1>Sign-out not confirmed</h1><p role="alert" className="muted">Your account is hidden, but the session may still be active. Reconnect and retry sign-out before leaving a shared device.</p><Button className="mt-4" onClick={()=>void exit()}>Retry sign-out</Button></>}</section></main>;
  if(demo||email&&!recovery)return <><DashboardBoundary><Suspense fallback={<main className="launch-screen"><div className="launch-brand">{brand}</div><section className="launch-content" aria-busy="true"><div className="launch-spinner" aria-hidden="true"/><h1>Opening your dashboard…</h1></section></main>}><Workspace key={demo?'sample':email} demo={demo} email={email} config={config} onExit={()=>void exit()}/></Suspense></DashboardBoundary>{error&&<div className="toast" role="alert">{error}</div>}</>;
- return <><Auth config={config} recovery={recovery} onDone={e=>{setEmail(e);setRecovery(false);history.replaceState({},'',location.pathname);}} onDemo={()=>setDemo(true)}/>{error&&<div className="toast" role="alert">{error}</div>}</>;
+ return <><Auth config={config} recovery={recovery} onDone={e=>{setError('');setEmail(e);setRecovery(false);history.replaceState({},'',location.pathname);}} onDemo={()=>{setError('');setDemo(true);}}/>{error&&<div className="toast" role="alert">{error}</div>}</>;
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={qc}><InstallProvider><App/></InstallProvider></QueryClientProvider>);

@@ -29,6 +29,7 @@
 - Workers configuration keeps custom logs enabled, disables invocation logs, strips query strings and disables tracing. Cloudflare's automatic invocation logs otherwise include request metadata and URLs. Verify these settings on the deployed dashboard; other platform logs and third-party systems require their own privacy review. Never log passwords, token hashes, authorization headers, full URLs, email addresses, subscription data, IDs or provider bodies.
 - Fixed log event names provide operational signals:
   - `payfence_api_error`: unexpected API error.
+  - `payfence_logout_revocation_unconfirmed`: local cookies cleared, but provider session revocation could not be verified.
   - `payfence_renewal_disabled`: expected in email-disabled staging, unexpected in an enabled production reminder pipeline.
   - `payfence_renewal_scheduled`: Cron executed; count is published messages, not unique new renewals.
   - `payfence_renewal_schedule_failed`: investigate immediately.
@@ -37,6 +38,14 @@
 - After production provisioning, set alerts for schedule failure/missing successful schedule for 45 minutes, nonempty DLQ, repeated queue retries, sustained API 5xx and database outages. Test each alert with synthetic data. Alert wiring and retention are not configured by this repository.
 - In the correct project's SQL editor, run [renewal-health.sql](renewal-health.sql) (SELECT only). It reports queue state counts and stale jobs, no customer records. Investigate any overdue pending job (>30 min), stale sending (>20 min), failed/uncertain rows, and DLQ messages. Historical failed/uncertain counts may persist after review; track investigated counts and alert on increases. Accepted does not mean delivered.
 - Do not change an ambiguous `sending` or `uncertain` row back to pending. Reconcile with provider acceptance/delivery evidence and preserve deduplication before any approved corrective action.
+
+## Authentication and abuse-control verification
+
+- Ensure APP_ORIGIN is the exact canonical HTTPS origin (no trailing slash, path, query or fragment), SUPABASE_URL is the exact HTTPS provider origin, and the publishable/server-only keys are distinct and correctly scoped. HTTP application origins are supported only for loopback development.
+- Validate provider rate limits and Cloudflare edge rate limiting with bounded synthetic requests in staging; distinguish upstream 429/503 from expired sessions (401). Do not expose the staging Worker to the public or disable Turnstile for these checks. Confirm provider password policies and secure password-change/reauthentication settings, email confirmation, link expiry, and allowed redirect URLs.
+- Verify sign-out clears browser cookies following a successful response, including when the provider becomes unavailable. If local sign-out cannot be confirmed, retry before leaving a shared device. Confirm rotation and revocation with disposable accounts. Supabase sign-out revokes refresh sessions but cannot instantly invalidate every copied access JWT. Review access JWT expiry and strict session-id verification for sensitive operations. Same-tab refresh is coordinated with logout; cross-tab/device behavior and email-link login-CSRF protections require further review.
+- RLS prevents cross-account access, but does not enforce the application record count. The Worker refuses incomplete lists instead of displaying incorrect totals. Before launch, enforce the subscription quota transactionally in the database, test direct PostgREST writes and concurrent imports, and verify database/edge resource quotas. No live migration is included in this checkpoint.
+- Review provider policies and aggregate activity signals without logging request bodies, token values, IDs or user content. External email, production credentials and database settings remain untouched by these local checks.
 
 ## Backup / restore plan
 
@@ -59,3 +68,7 @@ When authentication, isolation or email delivery fails: contain access/delivery 
 - [Supabase production checklist](https://supabase.com/docs/guides/deployment/going-into-prod)
 - [Supabase database backups](https://supabase.com/docs/guides/platform/backups)
 - [Supabase database restore](https://supabase.com/docs/guides/platform/migrating-within-supabase)
+
+- [Supabase Auth error codes](https://supabase.com/docs/guides/auth/debugging/error-codes)
+- [Supabase Auth sessions](https://supabase.com/docs/guides/auth/sessions)
+- [Supabase JS sign-out](https://supabase.com/docs/reference/javascript/auth-signout)
