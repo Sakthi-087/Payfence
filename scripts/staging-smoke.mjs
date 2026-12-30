@@ -124,6 +124,27 @@ async function main(){
     await expectStatus(recovering,'auth/logout','POST',undefined,200,'Sign out');
     check(!recovering.has('pf_access')&&!recovering.has('pf_refresh'),'Logout clears cookies');
     await expectStatus(recovering,'session','GET',undefined,401,'Signed-out session denied');
+    // Opt-in extended direct-API check; uses only the already disposable B account.
+    if(process.argv.includes('--quota-race')){
+      const row={name:'Quota fixture',amount:1,currency:'INR',cycle:'monthly',category:'Other',next_date:'2099-01-15'};
+      check((await directB.from('subscriptions').select('id',{head:true,count:'exact'})).count===0,'Quota account starts empty');
+      const rows=Array.from({length:999},(_,i)=>({...row,name:'Quota fixture '+i}));
+      for(let i=0;i<rows.length;i+=200){
+        noError(await directB.from('subscriptions').insert(rows.slice(i,i+200)),'Seed isolated fictional quota fixtures');
+      }
+      const results=await Promise.allSettled(['A','B'].map(label=>directB.from('subscriptions').insert({...row,name:'Race '+label}).select('id')));
+      check(results.every(r=>r.status==='fulfilled'),'Both competing writes completed');
+      const writes=results.map(r=>r.value);
+      check(writes.filter(r=>!r.error&&r.data?.length===1).length===1&&writes.filter(r=>r.error?.code==='PF429').length===1,'Exactly one competing direct API write wins the final slot');
+      const full=await directB.from('subscriptions').select('quota_slot',{count:'exact'}).limit(1000);
+      check(!full.error&&full.count===1000&&new Set(full.data.map(r=>r.quota_slot)).size===1000,'Exactly 1,000 distinct slots remain');
+      const duplicate=await directB.from('subscriptions').upsert(rows[0],{onConflict:'user_id,normalized_name,amount,currency,cycle,next_date',ignoreDuplicates:true}).select('id');
+      check(!duplicate.error&&duplicate.data.length===0,'Duplicate direct import is idempotent at capacity');
+      const rejected=await directB.from('subscriptions').insert({...row,name:'Managed slot',quota_slot:1001});
+      check(rejected.error?.code==='42501','Managed quota slot cannot be supplied through direct API');
+      await expectStatus(b,'subscriptions','POST',{...testEntry,name:'Worker overflow'},409,'Worker denies creation at capacity');
+      // Existing finally block deletes only this run's synthetic users and cascades fixtures.
+    }
     // Test database-cascade deletion in cleanup rather than disable CAPTCHA
     // to call the password-confirmed account deletion endpoint.
     console.log('Staging data isolation and token lifecycle checks passed. No emails sent.');

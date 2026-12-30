@@ -327,3 +327,31 @@ describe('renewal queue validates upstream records before external delivery',()=
   expect(sendBatch).not.toHaveBeenCalled();
  });
 });
+
+describe('database quota conflicts',()=>{
+ const entry={name:'Fictional subscription',amount:1,currency:'INR',cycle:'monthly',category:'Other',nextDate:'2099-01-15',status:'active',review:false,notes:''};
+ it.each(['subscriptions','import'])('maps a concurrent quota denial for %s to a safe 409',async(path)=>{
+  const calls=mockProvider(c=>{
+   if(c.url.endsWith('/auth/v1/user'))return json(user);
+   if(c.method==='HEAD')return new Response(null,{status:200,headers:{'Content-Range':'*/999'}});
+   if(c.method==='GET')return new Response('[]',{status:200,headers:{'Content-Type':'application/json','Content-Range':'*/0'}});
+   return json({code:'PF429',message:'Private database detail'},400);
+  });
+  const r=await request(path,'POST',path==='import'?{items:[entry]}:entry,'pf_access=test-access');
+  expect(r.status).toBe(409);
+  expect(await r.json()).toEqual({error:'Subscription limit reached.'});
+  expect(calls.filter(c=>c.method==='POST')).toHaveLength(1);
+ });
+ it('refuses an incomplete count before creating a subscription',async()=>{
+  const calls=mockProvider(c=>c.url.endsWith('/auth/v1/user')?json(user):new Response(null,{status:200}));
+  const r=await request('subscriptions','POST',entry,'pf_access=test-access');
+  expect(r.status).toBe(500);
+  expect(calls.filter(c=>c.method==='POST')).toHaveLength(0);
+ });
+ it('refuses a truncated list before importing subscriptions',async()=>{
+  const calls=mockProvider(c=>c.url.endsWith('/auth/v1/user')?json(user):new Response('[]',{status:200,headers:{'Content-Type':'application/json','Content-Range':'*/999'}}));
+  const r=await request('import','POST',{items:[entry]},'pf_access=test-access');
+  expect(r.status).toBe(500);
+  expect(calls.filter(c=>c.method==='POST')).toHaveLength(0);
+ });
+});
