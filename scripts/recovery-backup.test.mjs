@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readdirSync} from 'node:fs';
 import {files,backupArgs,validateInventory,compareInventory,validateManifest} from './recovery-backup.mjs';
 import {fixtureRef as ref,fixtureCommit as commit,fixtureFingerprint as fingerprint,fixtureInventory} from './recovery-backup.fixture.mjs';
 test('requires explicit local-only modes and a validated source/commit',()=>{
@@ -34,4 +35,10 @@ test('v2 inventory preserves exact reservation count and day; old v1 cannot desc
  assert.throws(()=>validateInventory({...i,checks:{...i.checks,budget_valid:false}}));
  const old=structuredClone(i);old.format='payfence-recovery-inventory-v1';delete old.checks.budget_valid;delete old.counts.budget_day_epoch;delete old.counts.budget_reserved;
  assert.throws(()=>validateInventory(old));old.migrations.pop();assert.deepEqual(validateInventory(old),old);assert.equal(compareInventory(old,i),false);
+});
+
+test('fresh project migration filenames match the verified recovery schema history',()=>{
+ const names=readdirSync(new URL('../supabase/migrations/',import.meta.url)).filter(x=>x.endsWith('.sql')).sort();
+ assert.ok(names.every(x=>/^\d{14}_[a-z0-9_]+\.sql$/.test(x)));
+ assert.deepEqual(names.map(x=>x.split('_')[0]),fixtureInventory().migrations);
 });

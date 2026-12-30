@@ -11,17 +11,23 @@
 - The private database inventory matched all four migrations and all 13 structural checks. After the release/Turnstile tests, synthetic accounts and dependent rows were removed. The scheduled Worker recorded a fresh `disabled` heartbeat, as expected with email delivery turned off, and zero pending, sending, failed or uncertain reminders.
 - Windows/Linux automated browser checks passed on the verified release. Real Android/iOS home-screen installation and keyboard checks are still needed.
 
+## Current database checkpoint (30 December 2026)
+
+- The tested budget migration was applied to **only** the existing empty staging project; the provider recorded `20261230174742_renewal_delivery_budget`. The rollback-only hosted budget SQL test passed (daily cap, cancellation/deferral, rollover, permissions and no refunded reservations). All five migration files now match the exact recorded staging history, including the previously missing outbox index.
+- Fresh v2 recovery inventory: all 14 checks true, zero users, subscriptions, preferences, outbox and daily reservations; one scheduler heartbeat. The scheduler was `disabled`, expected with hosted email off. Security advisors returned only intentional informational no-policy findings on private RLS tables; performance advisors returned no findings. No user data or credentials were copied.
+- The repository's canonical-production configuration interlock requires explicit activation, a dedicated matching ref distinct from staging, separate modern keys and a real-format Turnstile key; it is not a public-launch authorization. No production environment or routes have been provisioned.
+
 The newer account-email confirmation interstitial is a **repository change awaiting hosted verification**. Previewing a one-time link no longer consumes it, and confirmation requires a matching email submitted on the canonical origin. The next guarded staging release must retest the live signup/recovery link flow; the previous staging result cannot verify code that has not yet been deployed.
 
 ## Production gates still open
 
 | Gate | Evidence outstanding |
 |---|---|
-| Domain | Last known registry status was serverHold. No reactivation reply found as of this checkpoint; current registry status could not be independently retrieved. Confirm reactivation and DNS control before changing nameservers. |
-| Separate environment | Create an isolated, approved production project, queues, Worker and credentials; never reuse the inactive legacy PayFence database or the staging project. Confirm plan/cost first. Keep public URLs and previews disabled during preparation. |
+| Domain | Last known registry status was serverHold. No reactivation reply found in the 30 December mailbox check; current registry status could not be independently retrieved. Confirm reactivation and DNS control before changing nameservers. |
+| Separate environment | Create an isolated, approved production project, queues, Worker and credentials; never reuse the inactive legacy PayFence database or the staging project. The connected Free organization already has both active slots occupied (PayFence staging and Carebank). See [production setup](production-setup.md); no project paused or paid plan started. Confirm plan/cost and slot first. Keep public URLs and previews disabled during preparation. |
 | Email | Verify the canonical domain and sender authentication, use separate production credentials for Auth SMTP and renewal delivery, and test actual inbox signup/recovery and consent-gated renewal delivery. Keep delivery paused until verified. |
 | Privacy and legal | Approve operator identity, support/privacy contact, effective date, retention and applicable launch-country requirements. Draft policies are not effective. |
-| Operations | The previous Linux CI synthetic PostgreSQL dump/restore passed. The new daily budget migration, updated recovery inventory and budget alert logic require CI and staging verification. A provider-specific restore against an isolated Supabase environment, alert and DLQ checks, rate limits, spend controls and recovery procedures are still needed. A synthetic drill does not establish production RTO/RPO. |
+| Operations | The synthetic PostgreSQL restore and concurrent budget claim CI passed; the budget migration and v2 recovery inventory also passed the hosted staging SQL checks. The latest Worker version and budget operator CLI still need a fresh hosted release verification. A provider-specific restore against an isolated Supabase environment, alert and DLQ checks, rate limits, spend controls and recovery procedures are still needed. A synthetic drill does not establish production RTO/RPO. |
 | Final release | Fresh regression and hosted checks, verified mobile installation, rollback checkpoint and explicit review before the public route is enabled. |
 
 Do not enable the public production route while any gate remains open. Nothing in this document authorizes spending money, sharing credentials or launching publicly.

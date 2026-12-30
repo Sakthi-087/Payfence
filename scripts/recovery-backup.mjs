@@ -14,7 +14,7 @@ export const files=['roles.sql','schema.sql','data.sql','history_schema.sql','hi
 const CHECKS=['rls_enabled','owner_policies_present','private_tables_restricted','anonymous_owner_tables_restricted','private_rpcs_restricted','quota_constraints_present','quota_trigger_enabled','protected_columns','cascade_constraints_present','quota_data_valid','subscription_owners_valid','preference_owners_valid','outbox_owners_valid'];
 const COUNTS=['auth_users','auth_identities','subscriptions','preferences','outbox','heartbeat_rows','pending','sending','sent','failed','uncertain','cancelled','email_opt_ins'];
 const baseMigrations=['20261229074034','20261229074316','20261230024836','20261230030025'];
-const budgetMigration='20261230180000';
+const budgetMigration='20261230174742';
 const checksV2=[...CHECKS,'budget_valid'],countsV2=[...COUNTS,'budget_day_epoch','budget_reserved'];
 const MAX_JSON=64*1024;
 const refOK=v=>typeof v==='string'&&/^[a-z0-9]{20}$/.test(v);

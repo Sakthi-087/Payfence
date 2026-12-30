@@ -7,7 +7,7 @@
 - Normal `npm run deploy` deliberately exits without invoking deployment tools. Do not bypass it with an ad-hoc Wrangler deployment.
 - `npm run check:production` builds the production Worker locally, confirms its public URLs/routes remain disabled, confirms only the expected queue and asset bindings, scrubs generated copies of local secrets and performs a Wrangler dry run. It does not authenticate to Cloudflare, provision resources or deploy.
 - `npm run check:staging` verifies the isolated staging artifact. Continue to use the guarded existing staging release procedure; no production secret or new live email delivery is needed.
-- A separate reviewed release procedure will be required to enable the verified production custom domain. Do not point production to the staging database.
+- See [production setup](production-setup.md) for slot/plan constraints and the canonical-production runtime interlock. A separate reviewed release procedure will be required to enable the verified production custom domain. Do not point production to the staging database.
 
 ## Before unlocking production
 

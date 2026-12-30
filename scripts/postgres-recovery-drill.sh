@@ -35,7 +35,7 @@ sql() { local target=$1; shift; pg psql -X -v ON_ERROR_STOP=1 -h "$tmp/$target/s
 sql source -q -f "$root/tests/sql/recovery-drill-bootstrap.sql"
 shopt -s nullglob
 migrations=("$root"/supabase/migrations/*.sql)
-(( ${#migrations[@]} >= 3 )) || { echo 'Missing app migrations'; exit 1; }
+(( ${#migrations[@]} >= 5 )) || { echo 'Missing app migrations'; exit 1; }
 for migration in "${migrations[@]}"; do
   version=${migration##*/}; version=${version%%_*}; [[ $version =~ ^[0-9]+$ ]] || exit 2
   sql source -q --single-transaction -f "$migration" -c "insert into supabase_migrations.schema_migrations values ('$version');"
@@ -59,6 +59,19 @@ pg pg_dump -h "$tmp/source/socket" -U pf_drill -d fixture --format=custom -f "$t
 pg pg_restore -h "$tmp/restored/socket" -U pf_drill -d fixture --single-transaction --exit-on-error "$tmp/fixture.dump"
 sql restored -At -f "$root/docs/recovery-inventory.sql" > "$tmp/restored-inventory.json"
 sql restored -At -f "$root/tests/sql/recovery-drill-content.sql" > "$tmp/restored-content.json"
+# Exercise the same production backup validator on the actual SQL output,
+# not only on the hand-authored fixture metadata.
+(cd "$root" && node --input-type=module - "$tmp" <<'JS'
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {compareInventory} from './scripts/recovery-backup.mjs';
+const dir=process.argv[2];
+const read=name=>JSON.parse(readFileSync(join(dir,name),'utf8'));
+if(!compareInventory(read('source-inventory.json'),read('restored-inventory.json')))throw Error('Backup validator rejected actual PostgreSQL inventory.');
+console.log('PASS Real SQL recovery inventories accepted by the production backup validator.');
+JS
+)
+
 python3 - "$tmp" <<'PY'
 import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
