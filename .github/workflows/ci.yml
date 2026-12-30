@@ -25,3 +25,7 @@ jobs:
       - if: runner.os == 'Windows'
         run: npx playwright install chromium
       - run: npm run e2e
+      - name: Restore synthetic PostgreSQL database in isolated clusters
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash scripts/postgres-recovery-drill.sh "$(pg_config --bindir)"

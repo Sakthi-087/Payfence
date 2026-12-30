@@ -21,7 +21,7 @@ The newer account-email confirmation interstitial is a **repository change await
 | Separate environment | Create an isolated, approved production project, queues, Worker and credentials; never reuse the inactive legacy PayFence database or the staging project. Confirm plan/cost first. Keep public URLs and previews disabled during preparation. |
 | Email | Verify the canonical domain and sender authentication, use separate production credentials for Auth SMTP and renewal delivery, and test actual inbox signup/recovery and consent-gated renewal delivery. Keep delivery paused until verified. |
 | Privacy and legal | Approve operator identity, support/privacy contact, effective date, retention and applicable launch-country requirements. Draft policies are not effective. |
-| Operations | Real backup restore in an isolated environment, alert and DLQ checks, rate limits, spend controls and recovery procedures. The encrypted synthetic backup drill alone does not prove restore capability. |
+| Operations | The automated synthetic PostgreSQL dump/restore test is added to Linux CI; its results must be checked on the exact revision. A provider-specific restore against an isolated Supabase environment, alert and DLQ checks, rate limits, spend controls and recovery procedures are still needed. A synthetic drill does not establish production RTO/RPO. |
 | Final release | Fresh regression and hosted checks, verified mobile installation, rollback checkpoint and explicit review before the public route is enabled. |
 
 Do not enable the public production route while any gate remains open. Nothing in this document authorizes spending money, sharing credentials or launching publicly.

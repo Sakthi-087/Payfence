@@ -37,7 +37,13 @@ The script decrypts only into streams/memory, verifies the pinned signer against
 
 Use `npm run test:backup-drill` for a real **synthetic encryption/integrity round trip** with OpenSSL (tested on 3.5); it generates temporary encrypted RSA keys and fictional SQL, tests wrong keys/signers/passwords, tampering, truncation, file substitution, mismatched inventory and overwrite refusal, then cleans up. It never runs SQL, contacts a provider, uses real credentials or proves PostgreSQL restoration.
 
-## 4. Isolated database restore gate
+## 4. Automated synthetic PostgreSQL restore drill
+
+The Linux CI job now runs `bash scripts/postgres-recovery-drill.sh "$(pg_config --bindir)"` using installed PostgreSQL server/client tools. The script initializes two new clusters under a private temporary directory, disables TCP, uses private Unix sockets with a clean environment, applies the repository migrations in order, and uses only fixed fictional users/identities/subscriptions/preferences/outbox records. It never accepts a host, database URL or hosted credentials. The source and destination are separate clusters. The destination starts with only synthetic roles and an empty database; the custom-format `pg_dump` is restored with `pg_restore --single-transaction --exit-on-error`.
+
+The test runs the existing quota and operational SQL tests, compares all 13 recovery inventory checks, migration history, exact synthetic rows and counts after restoration, then checks restored RLS, quota-slot allocation, duplicate import, terminal delivery/opt-out handling and account cascade deletion. It cleans up its temporary clusters and dump without uploading an artifact. The timed result is for the small synthetic fixture only, **not** production RTO. The minimal Auth tables and `auth.uid()` mock are not the Supabase-managed Auth server, actual session validation, role/database configuration or provider-specific restore workflow. No live backups are configured by this test. The six-file encrypted backup tooling remains covered by its separate OpenSSL drill.
+
+## 5. Isolated provider database restore gate
 
 A full database restore must be performed with the provider-approved procedure in a **new, explicitly identified recovery project** or isolated local Supabase environment. Do not point any restore command or Worker at an existing staging/production project. No restore command is automated by these scripts.
 
