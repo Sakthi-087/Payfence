@@ -1,6 +1,6 @@
 # PayFence launch readiness
 
-**30 December 2026 — private staging verified, public release locked.** This is an evidence log, not launch approval. See [production operations](production-operations.md), [legal review](legal-review.md), and [disaster recovery](disaster-recovery.md) for the outstanding procedures.
+**31 December 2026 — private staging verified, production resources reserved, public release locked.** This is an evidence log, not launch approval. See [production operations](production-operations.md), [legal review](legal-review.md), and [disaster recovery](disaster-recovery.md) for the outstanding procedures.
 
 ## Last verified hosted release
 
@@ -15,7 +15,7 @@
 
 - The tested budget migration was applied to **only** the existing empty staging project; the provider recorded `20261230174742_renewal_delivery_budget`. The rollback-only hosted budget SQL test passed (daily cap, cancellation/deferral, rollover, permissions and no refunded reservations). All five migration files now match the exact recorded staging history, including the previously missing outbox index.
 - Fresh v2 recovery inventory: all 14 checks true, zero users, subscriptions, preferences, outbox and daily reservations; one scheduler heartbeat. The scheduler was `disabled`, expected with hosted email off. Security advisors returned only intentional informational no-policy findings on private RLS tables; performance advisors returned no findings. No user data or credentials were copied.
-- The repository's canonical-production configuration interlock requires explicit activation, a dedicated matching ref distinct from staging, separate modern keys and a real-format Turnstile key; it is not a public-launch authorization. The isolated production Supabase database is now provisioned; no production Worker, public routes or secrets have been configured.
+- The repository's canonical-production configuration interlock requires explicit activation, a dedicated matching ref distinct from staging, separate modern keys and a real-format Turnstile key; it is not a public-launch authorization. The isolated production Supabase database is provisioned and the empty production Worker/queues are reserved; no production application version, public routes or secrets have been configured.
 
 The newer account-email confirmation interstitial is a **repository change awaiting hosted verification**. Previewing a one-time link no longer consumes it, and confirmation requires a matching email submitted on the canonical origin. The next guarded staging release must retest the live signup/recovery link flow; the previous staging result cannot verify code that has not yet been deployed.
 
@@ -25,12 +25,17 @@ The newer account-email confirmation interstitial is a **repository change await
 - All five exact repository migrations are installed. Migration-tool-generated identifiers were reconciled to canonical versions in a single transaction after validating all five recorded SQL statements and confirming empty Auth/customer data and zero budget reservations. Production and staging migration histories match. Production's read-only v2 inventory has all 14 checks true and zero Auth users, identities, subscriptions, preferences, email opt-ins, outbox jobs, reserved deliveries and scheduler heartbeats. No test fixtures or real emails were created.
 - Advisors reported no warning/error findings: three intentional service-only RLS/no-policy informational findings and two expected unused-index informational findings in an unused database. Auth signups/anonymous login are **not yet verified disabled**; the dashboard required a separate sign-in, and the database connector cannot configure them. Do not connect a production Worker or expose credentials until this is resolved.
 
+## Cloudflare production reservation checkpoint (31 December 2026)
+
+- Operator terminal reported successful `--resume-private-production-reservation`: tagged private `payfence` Worker verified undeployed, workers.dev and preview URLs disabled; both production renewal queues independently verified paused and unbound (zero producers and consumers). Only the missing queue was created on resume. The final inventory verified unchanged staging resource identities.
+- No application deployment, route, secrets, consumers, cron triggers, queue messages or billing changes were requested. Evidence is the operator's successful CLI transcript; no independent live dashboard inspection was performed. Do not re-run creation or resume with all three resources reserved; use `--check` for fresh read-only verification when needed.
+
 ## Production gates still open
 
 | Gate | Evidence outstanding |
 |---|---|
-| Domain | Last known registry status was serverHold. No reactivation reply found in the 30 December mailbox check; current registry status could not be independently retrieved. Confirm reactivation and DNS control before changing nameservers. |
-| Separate environment | Isolated production database created, verified and schema aligned. Disable and verify public Auth registration/anonymous sign-in before connecting the app. The create-only private Cloudflare reservation command is ready and covered by mocked provider tests; no real Cloudflare resources have been reserved by it yet. Run it locally using the approved Wrangler login. Separate application credentials and private release still need provisioning; never reuse the legacy or staging database. See [production setup](production-setup.md). |
+| Domain | Last known registry status was serverHold. No reactivation reply found in the targeted 31 December mailbox check; current registry status has not been independently verified. Confirm reactivation and DNS control before changing nameservers. |
+| Separate environment | Isolated production database created, verified and schema aligned. Disable and verify public Auth registration/anonymous sign-in before connecting the app. Private Cloudflare Worker and both paused, unbound queues are reserved and reverified by the operator's CLI evidence; no production application version or public routes are enabled. Separate application credentials and private release still need provisioning; never reuse the legacy or staging database. See [production setup](production-setup.md). |
 | Email | Verify the canonical domain and sender authentication, use separate production credentials for Auth SMTP and renewal delivery, and test actual inbox signup/recovery and consent-gated renewal delivery. Keep delivery paused until verified. |
 | Privacy and legal | Approve operator identity, support/privacy contact, effective date, retention and applicable launch-country requirements. Draft policies are not effective. |
 | Operations | The synthetic PostgreSQL restore and concurrent budget claim CI passed; the budget migration and v2 recovery inventory also passed the hosted staging SQL checks. The latest Worker version and budget operator CLI still need a fresh hosted release verification. A provider-specific restore against an isolated Supabase environment, alert and DLQ checks, rate limits, spend controls and recovery procedures are still needed. A synthetic drill does not establish production RTO/RPO. |
