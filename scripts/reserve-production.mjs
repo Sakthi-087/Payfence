@@ -41,26 +41,78 @@ function localToken(){
   return parseCredential(r.stdout);
  }finally{rmSync(dir,{recursive:true,force:true});}
 }
-export function makeApi(account,token,request=fetch){
+// Do not log provider messages, URLs, request headers or any error stack.
+// Classify only known network error codes, including Node's nested causes.
+const transientCodes=new Set([
+ 'ENOTFOUND','EAI_AGAIN','ETIMEDOUT','ECONNRESET','ECONNREFUSED','ECONNABORTED',
+ 'EHOSTUNREACH','ENETUNREACH','EPIPE','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET',
+ 'UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','ERR_SOCKET_CONNECTION_TIMEOUT',
+ 'ABORT_ERR','TimeoutError','AbortError'
+]);
+function networkCode(error,depth=0){
+ if(!error||depth>4)return null;
+ if(transientCodes.has(error.code))return error.code;
+ if(transientCodes.has(error.name))return error.name;
+ const cause=networkCode(error.cause,depth+1);
+ if(cause)return cause;
+ if(Array.isArray(error.errors))for(const nested of error.errors.slice(0,8)){
+  const code=networkCode(nested,depth+1);if(code)return code;
+ }
+ return null;
+}
+function requestLabel(path,method){
+ if(path==='')return 'account identity';
+ if(path==='/workers/workers'&&method==='POST')return 'create Worker';
+ if(path==='/queues'&&method==='POST')return 'create queue';
+ if(path.startsWith('/workers/workers/'))return 'verify reserved Worker';
+ return path.startsWith('/workers/workers?')?'Worker inventory':'queue inventory';
+}
+export function makeApi(account,token,request=fetch,{delay=ms=>new Promise(r=>setTimeout(r,ms)),log=console.log}={}){
  demand(validId(account),'Invalid Cloudflare account.');
  const base='https://api.cloudflare.com/client/v4/accounts/'+account;
  return async (path,body)=>{
   // Only the documented account-scoped resource endpoints are reachable.
   demand(/^\/(?:workers\/workers(?:\/[a-f0-9]{32})?|queues)(?:\?page=\d+&per_page=100)?$/.test(path)||path==='','Unexpected Cloudflare API path.');
   demand(body===undefined||path==='/workers/workers'||path==='/queues','Unexpected Cloudflare write.');
-  let response;
-  try{response=await request(base+path,{
-    method:body===undefined?'GET':'POST',
-    headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body!==undefined?{'Content-Type':'application/json'}:{})},
-    ...(body!==undefined?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)
-  });}catch{throw Error('Cloudflare network request failed. If creating, inspect the dashboard for partial success before retrying.');}
-  let envelope;
-  try{envelope=await response.json();}catch{throw Error('Cloudflare returned an unreadable response. No automatic retry.');}
-  if(!response.ok||envelope?.success!==true||!Object.hasOwn(envelope,'result')||(envelope.errors&&(!Array.isArray(envelope.errors)||envelope.errors.length))){
-    const codes=Array.isArray(envelope?.errors)?envelope.errors.map(e=>e?.code).filter(Number.isSafeInteger).join(','):'';
-    throw Error('Cloudflare request failed (HTTP '+response.status+(codes?' codes '+codes:'')+'). Inspect the account; no automatic retry.');
+  const method=body===undefined?'GET':'POST';
+  const read=method==='GET', label=requestLabel(path,method), attempts=read?3:1;
+  const stop=reason=>Error('Cloudflare '+method+' '+label+' failed ('+reason+'). '+(read?'Read stopped; no automatic write retry. If creation already started, inspect with --check.':'Creation outcome may be unknown. Do not retry; inspect the dashboard and run --check.'));
+  async function retry(reason,attempt){
+   if(!read||attempt===attempts)return false;
+   const wait=attempt*1000;
+   log('RETRY Cloudflare '+label+' ('+reason+'); read attempt '+(attempt+1)+'/'+attempts+' in '+(wait/1000)+'s.');
+   await delay(wait);return true;
   }
-  return envelope;
+  for(let attempt=1;attempt<=attempts;attempt++){
+   let response;
+   try{response=await request(base+path,{
+     method,
+     headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body!==undefined?{'Content-Type':'application/json'}:{})},
+     ...(body!==undefined?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)
+   });}catch(error){
+    const code=networkCode(error);
+    if(code&&await retry(code,attempt))continue;
+    throw stop(code||'network error without a recognized code');
+   }
+   // Only retry temporary gateway/service failures on GET; never authorization,
+   // rate limits, redirects, bad input, or a POST of any kind.
+   if([502,503,504].includes(response.status)&&read){
+    if(await retry('HTTP '+response.status,attempt))continue;
+    throw stop('HTTP '+response.status);
+   }
+   let envelope;
+   try{envelope=await response.json();}catch(error){
+    const code=networkCode(error);
+    if(code&&await retry(code,attempt))continue;
+    throw stop(code||'unreadable response');
+   }
+   if(!response.ok||envelope?.success!==true||!Object.hasOwn(envelope,'result')||(envelope.errors&&(!Array.isArray(envelope.errors)||envelope.errors.length))){
+    const codes=Array.isArray(envelope?.errors)?envelope.errors.map(e=>e?.code).filter(Number.isSafeInteger).slice(0,8).join(','):'';
+    throw stop('HTTP '+response.status+(codes?' codes '+codes:''));
+   }
+   return envelope;
+  }
+  throw stop('attempts exhausted');
  };
 }
 export async function completeList(api,path){
@@ -112,6 +164,7 @@ async function inventory(api,account){
 }
 
 export async function reserveProduction(api,target,log=console.log){
+ log('CHECK Read-only account and resource inventory; no creation requests have started.');
  const before=await inventory(api,target.account);
  log('PASS Specified Cloudflare account and existing staging resource identities verified');
  const present=Number(!!before.worker)+before.productionQueues.filter(Boolean).length;
@@ -126,6 +179,7 @@ export async function reserveProduction(api,target,log=console.log){
  demand(present===0,'Production name already exists. No resources created or modified. Use --check, then inspect the dashboard.');
  // Current Free plan includes 10,000 queues; never request an overage or upgrade.
  demand(before.queues.length+2<=10000,'Not enough room within the included queue count. No resources created.');
+ log('START Creation of empty production Worker; writes will never be retried automatically.');
  const {result:w}=await api('/workers/workers',{
   name:workerName,subdomain:{enabled:false,previews_enabled:false},tags:[tag],
   logpush:false,observability:{enabled:true,redact_query_string:true,logs:{enabled:true,invocation_logs:false,head_sampling_rate:1},traces:{enabled:false}}

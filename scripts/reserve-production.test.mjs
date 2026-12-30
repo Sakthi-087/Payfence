@@ -103,3 +103,51 @@ test('post-create verification prevents queue creation if Worker routing is not 
  const api=async(path,body)=>{const result=await f.api(path,body);if(path==='/workers/workers/'+id(4))result.result.subdomain.previews_enabled=true;return result;};
  await assert.rejects(reserveProduction(api,target,silent),/not a verified/);assert.equal(f.writes.length,1);
 });
+
+test('transient DNS and socket failures retry safe GET only, with sanitized progress',async()=>{
+ const token='synthetic-private-token-12345', logs=[], waits=[];
+ let calls=0;
+ const api=makeApi(account,token,async(_url,options)=>{
+  assert.equal(options.method,'GET');calls++;
+  if(calls===1)throw Object.assign(new TypeError(token),{cause:{code:'EAI_AGAIN',message:token}});
+  if(calls===2)throw Object.assign(new TypeError(token),{cause:{errors:[{code:'ECONNRESET',message:token}]}});
+  return {ok:true,status:200,json:async()=>({success:true,result:{id:account}})};
+ },{delay:async ms=>waits.push(ms),log:line=>logs.push(line)});
+ assert.equal((await api('')).result.id,account);assert.equal(calls,3);
+ assert.deepEqual(waits,[1000,2000]);
+ assert.match(logs[0],/account identity.*EAI_AGAIN.*2\/3/);
+ assert.match(logs[1],/ECONNRESET.*3\/3/);
+ assert.ok(logs.every(l=>!l.includes(token)));
+});
+test('read retries bounded; creation requests are single-attempt even on timeout',async()=>{
+ for(const [path,body,max] of [['/queues',undefined,3],['/queues',{queue_name:'payfence-renewals'},1]]){
+  let n=0;const waits=[];
+  const api=makeApi(account,'synthetic-secret',async()=>{n++;throw {cause:{code:'UND_ERR_CONNECT_TIMEOUT',message:'private secret'}};},{delay:async ms=>waits.push(ms),log:silent});
+  await assert.rejects(api(path,body),e=>e.message.includes('UND_ERR_CONNECT_TIMEOUT')&&!e.message.includes('private secret')&&(max!==1||e.message.includes('Do not retry')));
+  assert.equal(n,max);assert.equal(waits.length,max-1);
+ }
+});
+test('GET temporary HTTP 503 retries but 429, 403, invalid JSON and unknown failures stop',async()=>{
+ for(const [status,expected] of [[503,3],[429,1],[403,1]]){
+  let n=0;
+  const api=makeApi(account,'synthetic-secret',async()=>{n++;return {ok:false,status,json:async()=>({success:false,errors:[]})}},{delay:async()=>{},log:silent});
+  await assert.rejects(api('/workers/workers?page=1&per_page=100'),new RegExp('HTTP '+status));assert.equal(n,expected);
+ }
+ let n=0;
+ const bad=makeApi(account,'synthetic-secret',async()=>{n++;return {ok:true,status:200,json:async()=>{throw SyntaxError('private raw text')}}},{delay:async()=>{},log:silent});
+ await assert.rejects(bad(''),e=>/unreadable response/.test(e.message)&&!e.message.includes('private raw text'));assert.equal(n,1);
+ const unknown=makeApi(account,'synthetic-secret',async()=>{n++;throw Error('untrusted redirect or other failure')},{delay:async()=>{},log:silent});
+ await assert.rejects(unknown(''),/network error without a recognized code/);assert.equal(n,2);
+});
+test('a POST gateway failure is never retried, even when response outcome ambiguous',async()=>{
+ let n=0;
+ const api=makeApi(account,'synthetic-secret',async()=>{n++;return {ok:false,status:503,json:async()=>({success:false,errors:[]})}},{delay:async()=>{throw Error('must not wait')},log:silent});
+ await assert.rejects(api('/workers/workers',{name:'payfence'}),/POST create Worker.*HTTP 503.*Do not retry/);assert.equal(n,1);
+});
+test('read body stream failures retry only recognized transient conditions',async()=>{
+ let n=0;
+ const api=makeApi(account,'synthetic-secret',async()=>{
+  n++;return {ok:true,status:200,json:async()=>{if(n===1)throw {cause:{code:'UND_ERR_SOCKET'}};return {success:true,result:[]}}};
+ },{delay:async()=>{},log:silent});
+ assert.deepEqual((await api('/queues')).result,[]);assert.equal(n,2);
+});
