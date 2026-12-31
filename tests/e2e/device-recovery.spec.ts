@@ -70,7 +70,9 @@ test('an interrupted successful write is reconciled by reading, never silently r
  await expect(modal.getByRole('alert')).toContainText('result could not be confirmed');
  await expect(save).toBeDisabled();
  await modal.getByRole('button',{name:'Cancel',exact:true}).click();
- await expect(page.getByText('Uncertain charge',{exact:true})).toBeVisible();expect(writes).toBe(1);
+ await page.getByRole('button',{name:'Subscriptions',exact:true}).click();
+ const rows=page.getByRole('list',{name:'Subscriptions'}).getByRole('listitem');
+ await expect(rows).toHaveCount(1);await expect(rows.getByText('Uncertain charge',{exact:true})).toBeVisible();expect(writes).toBe(1);
 });
 
 test('an expired session on foreground clears the old workspace and its draft',async({page})=>{
