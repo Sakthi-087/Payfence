@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {operationsTarget,assessOperations,snapshotFetch,readOperationsSnapshot,verifyOperationsEdge} from './operations-staging.mjs';
+import {operationsTarget,assessOperations,snapshotFetch,readOperationsSnapshot,verifyOperationsEdge,operationStep} from './operations-staging.mjs';
 const origin='https://payfence-staging.example.workers.dev',ref='abcdefghijklmnopqrst',db='https://'+ref+'.supabase.co';
 const target={origin,ref,expected:'disabled'};
 const clean={scheduler_state:'disabled',scheduler_age_seconds:900,scheduler_published:null,pending:0,overdue_pending:0,sending:0,stale_sending:0,failed:0,uncertain:0,accepted_last_24h:0};
@@ -66,4 +66,23 @@ test('pilot budget warns at 80% and exhaustion, only exposes safe counters, and 
  assert.match(assessOperations(make(100),'disabled').issues[0],/exhausted/);
  assert.deepEqual(assessOperations(make(100),'disabled').snapshot,{...clean,budget_limit:100,budget_reserved:100});
  for(const bad of [make(-1),make(101),[{...clean,budget_limit:100}],[{...clean,budget_reserved:1}],[{...clean,budget_limit:200,budget_reserved:1}]])assert.throws(()=>assessOperations(bad,'disabled'));
+});
+
+test('failed operation steps report fixed diagnostic labels and never echo provider exceptions',async()=>{
+ const sensitive='https://example.cloudflareaccess.com/?token=synthetic-private-token';
+ for(const fail of [()=>{throw Error(sensitive)},async()=>{throw Error(sensitive)}]){
+  await assert.rejects(operationStep('Cloudflare CLI login failed.',fail),e=>e.message==='CHECK: Cloudflare CLI login failed. No credentials printed.'&&!e.message.includes(sensitive));
+ }
+ assert.equal(await operationStep('test',()=>7),7);
+});
+test('edge diagnostics distinguish public, network, unauthenticated, and schema failures safely',async()=>{
+ await assert.rejects(verifyOperationsEdge(target,'synthetic-token',fakeEdge({publicHealth:true})),/health endpoint Access challenge not verified/);
+ await assert.rejects(verifyOperationsEdge(target,'synthetic-token',fakeEdge({badHealth:true})),/liveness schema/);
+ await assert.rejects(verifyOperationsEdge(target,'synthetic-token',fakeEdge({email:true})),/hosted email delivery disabled/);
+ const trusted=fakeEdge();
+ const withFailure=(path,result)=>async(url,init)=>url.endsWith(path)&&init?.headers?.['cf-access-token']?result():trusted(url,init);
+ await assert.rejects(verifyOperationsEdge(target,'synthetic-token',withFailure('/health',()=>{throw Error('PRIVATE url token');})),e=>e.message.includes('Authenticated staging health request failed')&&!e.message.includes('PRIVATE'));
+ const rejected=()=>new Response('PRIVATE provider body',{status:403});
+ await assert.rejects(verifyOperationsEdge(target,'synthetic-token',withFailure('/health',rejected)),e=>/health response.*HTTP 403/.test(e.message)&&!e.message.includes('PRIVATE'));
+ await assert.rejects(verifyOperationsEdge(target,'synthetic-token',withFailure('/config',rejected)),e=>/configuration response.*HTTP 403/.test(e.message)&&!e.message.includes('PRIVATE'));
 });
