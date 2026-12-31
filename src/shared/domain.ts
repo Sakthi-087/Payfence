@@ -35,7 +35,13 @@ export function reviewReason(s:Entry,now=today()){
  if(days<=7)return days===0?'Renews today':`Renews in ${days} day${days===1?'':'s'}`;
  return null;
 }
-export const money=(n:number,currency:Entry['currency'])=>new Intl.NumberFormat(undefined,{style:'currency',currency,maximumFractionDigits:currency==='JPY'?0:2}).format(n);
+// At most one formatter per supported currency; no account data is retained.
+const currencyFormats=new Map<Entry['currency'],Intl.NumberFormat>();
+export function money(n:number,currency:Entry['currency']){
+ let format=currencyFormats.get(currency);
+ if(!format){format=new Intl.NumberFormat(undefined,{style:'currency',currency,maximumFractionDigits:currency==='JPY'?0:2});currencyFormats.set(currency,format);}
+ return format.format(n);
+}
 export const fingerprint=(s:Entry)=>JSON.stringify([s.name.trim().toLowerCase(),s.amount,s.currency,s.cycle,s.nextDate]);
 export function parseCsv(input:string):Record<string,string>[] {
  const text=input.replace(/^\uFEFF/,'');let rows:string[][]=[],row:string[]=[],cell='',quoted=false,closed=false;

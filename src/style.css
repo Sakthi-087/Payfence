@@ -189,3 +189,45 @@
 .confirm-summary span{color:var(--muted)}
 .confirm-summary b,.confirm-summary time{text-align:right}
 @media(max-width:760px){.app-dialog .confirm-panel button,.app-dialog form button:not(.dialog-close){min-height:48px}}
+
+/* Consumer workspace: consistent hierarchy, visible focus, predictable long lists. */
+:root{--muted:#53665b}
+.workspace .metric-grid{gap:12px}
+.workspace .metric{border-radius:18px;box-shadow:0 3px 10px #24432b08}
+.workspace .metric.featured{background:linear-gradient(125deg,#133d30,#215b45);border-color:#174b38}
+.metric strong,.subscription-amount b,.upcoming-value b,.spend-chart-label b{font-variant-numeric:tabular-nums}
+.metric.featured strong{letter-spacing:-1.4px;line-height:1.12;margin:16px 0 8px}
+.metric-explanation{display:block;margin-top:4px;font-size:12px!important;font-weight:400!important}
+.metric small{display:block;line-height:1.4}
+.review-banner.needs-review{background:#fff9e9;border-color:#e9d9aa}
+.review-banner.needs-review .review-icon{background:#f6e8bd;color:#694c15}
+.upcoming-value{min-width:0;flex-shrink:0;max-width:46%;text-align:right;overflow-wrap:anywhere}
+.upcoming-value time{display:block;margin-top:3px}
+.renewal-entry .list-row>b{max-width:46%;min-width:0;overflow-wrap:anywhere;text-align:right;font-variant-numeric:tabular-nums}
+.subscription-filters{display:flex;align-items:stretch;gap:10px;flex-wrap:wrap;margin:16px 0 8px}
+.subscription-filters .search{flex:1;min-width:0;min-height:48px;padding:0 12px;border-color:#829488;gap:8px}
+.subscription-filters .search input{flex:1;width:100%;min-height:46px;padding:0;font-size:16px}
+.subscription-filters .search:focus-within{outline:2px solid #245e44;outline-offset:2px;border-color:#245e44}
+.clear-search{display:grid;place-items:center;width:44px;height:44px;flex-shrink:0;margin-right:-8px;border-radius:8px;color:#245e44}
+.clear-search:hover{background:#e7f1e3}
+.result-count{font-size:13px;color:var(--muted);line-height:1.4;margin:8px 0 4px;font-variant-numeric:tabular-nums}
+.show-more{display:flex;width:100%;min-height:48px;margin-top:12px}
+.loading-records>p{font-weight:600;color:var(--muted)}
+.loading-placeholder{display:grid;gap:12px;margin-top:16px}
+.loading-placeholder i{display:block;height:18px;border-radius:6px;background:#e8eee7;width:100%}
+.loading-placeholder i:nth-child(2){width:75%}.loading-placeholder i:nth-child(3){width:50%}
+.field input:not([type=checkbox]),.field select,.field textarea,.select{border-color:#829488}
+.workspace button:focus-visible,.workspace select:focus-visible,.workspace input:focus-visible,.workspace textarea:focus-visible{outline:3px solid #245e44;outline-offset:2px}
+.workspace .sidebar button:focus-visible{outline-color:#c8f794}
+.workspace .search input:focus-visible{outline:none}
+@media(max-width:760px){
+ .workspace .metric-grid{gap:10px}
+ .metric.featured{padding:20px}
+ .metric.featured strong{font-size:clamp(30px,9vw,40px)}
+ .workspace .metric:not(.featured){padding:14px}
+ .workspace .metric:not(.featured) strong{font-size:clamp(20px,5.7vw,28px);letter-spacing:-.5px}
+ .workspace-actions button,.workspace-actions .select,.subscription-edit,.review-banner>button,.renewal-entry button,.subscription-filters .select{min-height:48px}
+ .subscription-filters .search{flex-basis:100%}
+ .subscription-filters .select{width:100%}
+ .subscription-row .avatar{border-radius:12px}
+}
