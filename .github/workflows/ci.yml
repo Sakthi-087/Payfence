@@ -1,0 +1,31 @@
+name: PayFence checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --include=optional
+      - run: npm exec -- workerd --version
+      - run: npm run check
+      - if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium
+      - if: runner.os == 'Windows'
+        run: npx playwright install chromium
+      - run: npm run e2e
+      - name: Restore synthetic PostgreSQL database in isolated clusters
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash scripts/postgres-recovery-drill.sh "$(pg_config --bindir)"
