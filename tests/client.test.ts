@@ -135,3 +135,38 @@ describe('offline request handling',()=>{
   expect(fetcher).toHaveBeenCalledTimes(1);
  });
 });
+
+describe('bounded requests and uncertain acknowledgments',()=>{
+ it('aborts a stalled GET without starting another request',async()=>{
+  const {REQUEST_TIMEOUT_MS}=await import('../src/client');
+  vi.useFakeTimers();
+  try{
+   const fetcher=vi.fn((_path:string,options:RequestInit)=>new Promise<Response>((_resolve,reject)=>options.signal!.addEventListener('abort',()=>reject(new Error('aborted')),{once:true})));
+   vi.stubGlobal('fetch',fetcher);
+   const result=expect(service.config()).rejects.toMatchObject({status:503,unconfirmed:false});
+   await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+   await result;expect(fetcher).toHaveBeenCalledTimes(1);
+  }finally{vi.useRealTimers();}
+ });
+ it('keeps the deadline through a stalled write response body and never replays',async()=>{
+  const {REQUEST_TIMEOUT_MS}=await import('../src/client');
+  vi.useFakeTimers();
+  try{
+   const fetcher=vi.fn(async(_path:string,options:RequestInit)=>new Response(new ReadableStream({start(controller){options.signal!.addEventListener('abort',()=>controller.error(new Error('aborted')),{once:true});}}),{status:201}));
+   vi.stubGlobal('fetch',fetcher);
+   const result=expect(api('subscriptions','POST',{name:'Fictional'})).rejects.toMatchObject({status:503,unconfirmed:true});
+   await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);await result;
+   expect(fetcher).toHaveBeenCalledTimes(1);
+  }finally{vi.useRealTimers();}
+ });
+ it('rejects a malformed successful mutation acknowledgment rather than claiming success',async()=>{
+  const fetcher=vi.fn().mockImplementation(()=>Promise.resolve(json({})));
+  vi.stubGlobal('fetch',fetcher);
+  const entry={name:'Fictional',amount:1,currency:'INR',cycle:'monthly',nextDate:'2027-01-01',status:'active',review:false,category:'Other',notes:''} as const;
+  await expect(service.save(entry)).rejects.toMatchObject({unconfirmed:true});
+  await expect(service.remove('synthetic')).rejects.toMatchObject({unconfirmed:true});
+  await expect(service.import([entry])).rejects.toMatchObject({unconfirmed:true});
+  await expect(service.setPreferences({emailReminders:false,leadDays:3})).rejects.toMatchObject({unconfirmed:true});
+  expect(fetcher).toHaveBeenCalledTimes(4);
+ });
+});

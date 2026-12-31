@@ -97,10 +97,9 @@ function App(){
  }),[]);
  useEffect(()=>{
   if(!email||demo||recovery||logoutState!=='idle')return;
-  const check=()=>{if(document.visibilityState==='visible')void service.session().catch(()=>{/* a confirmed change resets the workspace; outages do not erase it */});};
   const restored=(event:PageTransitionEvent)=>{if(event.persisted)invalidateSession();};
-  document.addEventListener('visibilitychange',check);window.addEventListener('pageshow',restored);
-  return()=>{document.removeEventListener('visibilitychange',check);window.removeEventListener('pageshow',restored);};
+  window.addEventListener('pageshow',restored);
+  return()=>window.removeEventListener('pageshow',restored);
  },[email,demo,recovery,logoutState]);
  useEffect(()=>{
   let active=true;
