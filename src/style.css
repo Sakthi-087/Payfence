@@ -221,6 +221,7 @@
 .workspace .sidebar button:focus-visible{outline-color:#c8f794}
 .workspace .search input:focus-visible{outline:none}
 @media(max-width:760px){
+ .workspace .sidebar nav button:focus-visible{outline-color:#245e44}
  .workspace .metric-grid{gap:10px}
  .metric.featured{padding:20px}
  .metric.featured strong{font-size:clamp(30px,9vw,40px)}

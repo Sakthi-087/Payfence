@@ -12,6 +12,19 @@ test('large mobile accounts show bounded lists without losing search or review c
  await page.setViewportSize({width:320,height:740});
  await page.goto('/');
  await expect(page.getByText('125 renewals need review')).toBeVisible();
+ // Explicitly check keyboard focus color against the light mobile navigation,
+ // not the dark desktop sidebar. This is a targeted contrast test, not an audit.
+ await page.keyboard.press('Tab');
+ const overview=page.getByRole('button',{name:'Overview',exact:true});
+ await overview.focus();
+ expect(await overview.evaluate(el=>{
+  const style=getComputedStyle(el);if(style.outlineStyle==='none'||parseFloat(style.outlineWidth)<2)return 0;
+  const color=style.outlineColor.match(/\d+/g)?.map(Number)??[];
+  const bg=getComputedStyle(el.parentElement!).backgroundColor.match(/\d+/g)?.map(Number)??[];
+  const lum=(rgb:number[])=>rgb.slice(0,3).map(x=>x/255).map(x=>x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4).reduce((sum,x,i)=>sum+x*[0.2126,0.7152,0.0722][i],0);
+  const a=lum(color),b=lum(bg);return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);
+ })).toBeGreaterThanOrEqual(3);
+
  await page.getByRole('button',{name:'Subscriptions',exact:true}).click();
  const list=page.getByRole('list',{name:'Subscriptions'}).getByRole('listitem');
  await expect(list).toHaveCount(50);
