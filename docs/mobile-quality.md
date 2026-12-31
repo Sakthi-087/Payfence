@@ -1,0 +1,66 @@
+# PayFence mobile quality standard
+
+31 December 2026 — engineering acceptance criteria, not a claim of completed certification.
+
+## Product decision
+
+Build for native-grade **experience** rather than choosing a framework for prestige. Ship one mobile-first, directly installable web app initially (existing React/Vite frontend and existing Worker/Supabase backend). This is not a WebView wrapper or a store-distributed native binary. A platform feature that is unsupported must degrade gracefully; no promise of identical capability on every device. Keep the authenticated finance tracker online-only for now; an offline shell can be useful without retaining any personal records. Keep the existing public-launch locks and staging isolation.
+
+If real usage or a required capability warrants app-store distribution, evaluate a secure native shell and a native-rendered cross-platform client against the same criteria. Only choose a full separate iOS/Android implementation when measured needs justify that cost. Reuse domain rules and validated API contracts where practical, without reusing cookie/session assumptions blindly in a native client. Establish appropriate secure auth, links, device lifecycle, privacy disclosures and store review in a separate release plan. App store distribution is not an automatic approval or quality certification.
+
+## Quality stages (PayFence-specific, not industry certifications)
+
+| Stage | Meaning | Status |
+|---|---|---|
+| A — functional responsive product | Core tracking, secure account lifecycle, usable phone layouts | Passed core staging checks; not public-launch approval |
+| B — installed app experience | Standalone launch, home-screen icon, persistent mobile navigation, safe-area handling, mobile forms | Android standalone launch reported; iOS and comprehensive device ergonomics still open |
+| C — native-grade interaction and reliability | Smooth predictable navigation, fast loading, safe network/OS lifecycle, accessible design and data integrity | Target before consumer launch; evidence incomplete |
+| D — mature consumer product | Reliable reminders on supported channels, inclusive device coverage, maintainable releases, measurable real-user quality and recovery | Target after controlled testing and ongoing operations |
+| E — platform-deep experience | Store distribution, system integrations and native-only features when useful and proven | Conditional, not a prerequisite for a high-quality tracking app |
+
+## Acceptance matrix
+
+For each release record commit/build ID, environment, device or emulator, OS/browser version, network conditions, pass/fail, and defects. Mark a criterion not applicable only with a reason; never infer a device pass from viewport emulation. Use fictional accounts in isolated staging, with live reminders off unless a separate controlled delivery test is authorized.
+
+| Dimension | Required quality and verification | Baseline / gap |
+|---|---|---|
+| Visual system | Consistent typography, spacing, color, readable hierarchy, coherent loading/empty/error/success states, polished light appearance and an accessible dark theme if implemented; no artificial decoration or layout jump. | Existing branded responsive UI; real-device polish audit open. |
+| Ergonomics | Frequent actions thumb-reachable, primary touch controls target 48×48 CSS px where practical (product target); 320–430 CSS px width without clipped actions, tablets/landscape, safe areas, zoom and long localized text. | Bottom nav, safe-area CSS, modal sheets and earlier 320/390/768/1280 viewport checks; physical keyboard, gesture inset and landscape tests open. |
+| Navigation and lifecycle | Predictable system/browser back behavior, navigation history, active destination, focus return, scroll restoration where appropriate, preserved safe form state, sensible resume after background/lock, no sensitive data from prior sessions or accounts. | Navigation is held in component state; back/history and background/resume audit open. |
+| Network resiliency | Branded offline cold-start experience after an initial online visit when supported; retry and recovery from disconnects/slow network/timeouts/5xx/session expiry; clearly label stale in-memory values; never present unconfirmed writes as successful. | App-level boot/refresh/retry and sign-out safeguards exist; no verified offline cold-start fallback or comprehensive interruption matrix. |
+| Caching and updates | Cache only explicitly allowlisted public static fallback/resources if introduced; no API/auth/confirmation/private response caching, no account data in service-worker caches or persistent browser storage, no offline mutation queue by default. Respect Access redirects and auth boundary; version caches, test upgrades, rollback and sign-out/account switch. Confirm updated assets/old-tab behavior without interrupting a critical submission. | Install UI explicitly requires internet, Worker/session isolation tests exist. Adding a service worker requires dedicated security and rollout tests first. |
+| Responsiveness | Measure mobile field p75 LCP ≤2.5 s, INP ≤200 ms and CLS ≤0.1; use repeatable throttled lab tests before release, then privacy-preserving field measurements when enough real data exist. Maintain the existing checked bundle budget; investigate regressions, test mid/low-end phones and long lists, avoid unnecessary animations and respect reduced motion. | Bundle size checks and lazy workspace code exist; actual device/field latency and rendering measurements are not established. |
+| Accessibility | WCAG 2.2 AA target: automated checks plus manual TalkBack/VoiceOver, keyboard operation, visible and unobscured focus, labels, contrast, status announcements, 200% text scaling and reflow. Provide non-gesture alternatives; never rely only on color. | Some accessible labels, reduced-motion styles and focus controls; full conformance not verified. |
+| Authentication and privacy | Preserve RLS, secure session cookies, CAPTCHA, owner-only export, fresh reauthentication for deletion, session/account-switch isolation and no financial details or credentials in logs. Test cancelled/expired email links, autofill/password managers, browser reopen and shared-device flows; verify real inbox when available. | Extensive synthetic and human staging tests passed; provider delivery, production auth and privacy sign-off pending. |
+| Data correctness and recovery | Correct currency/date/cycle behavior, transparent estimates, consent, safe imports/duplicate handling, server-confirmed mutations, deterministic recovery from ambiguous network writes (no blind retry), no cross-user writes; test large realistic datasets and boundary dates. | Core SQL/CRUD/CSV/renewal tests exist; interruption and device-time/time-zone coverage to expand. |
+| System integration | Installed icon/splash/status-bar, device-appropriate install instructions, secure deep links, external link behavior, calendar export and private file sharing. Push, badges, biometrics/passkeys, widgets or background tasks only when user value, capability support, security and opt-in are proven. | Android home-screen evidence, manifest and calendar export implemented; other platforms/links and new integrations require validation. |
+| Operational quality | Guarded deployments, version evidence, reproducible CI, privacy-safe error diagnostics, alerts, queue/DLQ controls, restore and rollback exercises, budget monitoring; no silent failed reminders. Define and measure service objectives during beta, never claim availability without evidence. | Staging operations/heartbeat, CI and synthetic restore evidence exist; production setup, actual provider delivery and operational gates remain open. |
+| Product usefulness | Fast first-use success, clear subscription and renewal workflows, easy correction, easy opt-out/deletion/export, no misleading financial claims; usability-test actual tasks without coaching, then use feedback to prioritize. | Sample dashboard and first-subscription onboarding exist, no broad user usability study. |
+
+## Execution order
+
+1. **Foundation regression:** guard mobile account/auth flows; deploy the already CI-verified responsive CAPTCHA improvement to private staging only when the operator is ready. Confirm installed Android sign-in, form/keyboard and portrait/landscape layout.
+2. **App shell and network:** implement and test safe offline fallback (static assets only), connectivity and recovery UX, suspend/resume plus interrupted mutation/account-switch tests. Keep all account operations online and do not relax Cloudflare Access or cache protected responses.
+3. **Mobile interaction:** predictable system back/navigation, mobile form/sheet interactions, loading feedback, deep-link and external navigation behavior, consistent sizing. Test Android and iOS installed mode, including physical-device keyboard and assistive technologies.
+4. **Performance and quality gates:** repeatable low-end-phone/throttled tests, accessible regression checks, real-device evidence, bundle and visual regression budgets. Add privacy-preserving error/performance measurements when permitted; field measures require actual field data. Measure first-subscription and renewal-review task completion.
+5. **Controlled launch readiness:** verified inbox delivery, consent and notification behavior, fully reviewed privacy and security, operations/recovery/rollback readiness, and all separate [production gates](launch-status.md). Public production remains locked until agreed gates pass.
+6. **Platform integration expansion:** assess store distribution and additional device capabilities against actual user needs, compatibility, ongoing cost, and security. Do not reopen the stack decision merely because a new framework is available.
+
+### Minimum device and failure matrix
+
+- Android: real low/mid-range phone and current supported Chrome, home-screen installed and ordinary browser; system back, keyboard, interrupted sessions, password manager and TalkBack.
+- iOS: real iPhone with supported Safari and home-screen installation, keyboard/notch/gesture bars, text scaling, VoiceOver, email links and foreground resume.
+- Browser emulation: 320, 360, 390, 430, 768 and 1280 CSS px plus landscape and enlarged text; slow mobile connection, offline during launch/load/mutation/logout, reconnect, expired session, provider/API errors, interrupted update, user switching. Desktop browser remains supported.
+- Test add/edit/pause/delete, review renewal, duplicate import, preferences, export, sign-in/out and account deletion. Never test destructive paths using real customer data.
+- Measure before claiming success; preserve screenshots and concise redacted evidence without private tokens or passwords. If real-device verification is unavailable, report it as open rather than passing by simulation.
+
+## References
+
+- [Web Vitals and field thresholds](https://web.dev/articles/vitals)
+- [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/)
+- [W3C target size minimum](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum)
+- [W3C reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow)
+- [PWA compatibility and installation](https://web.dev/learn/pwa/progressive-web-apps)
+- [PWA capabilities and feature detection](https://web.dev/learn/pwa/capabilities)
+
+The above is a maintained product quality contract, not a declaration that these targets already passed. Review after each staging milestone and before any new platform investment.

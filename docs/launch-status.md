@@ -30,6 +30,10 @@ The newer account-email confirmation interstitial passed the guarded staging rel
 - Operator terminal reported successful `--resume-private-production-reservation`: tagged private `payfence` Worker verified undeployed, workers.dev and preview URLs disabled; both production renewal queues independently verified paused and unbound (zero producers and consumers). Only the missing queue was created on resume. The final inventory verified unchanged staging resource identities.
 - No application deployment, route, secrets, consumers, cron triggers, queue messages or billing changes were requested. Evidence is the operator's successful CLI transcript; no independent live dashboard inspection was performed. Do not re-run creation or resume with all three resources reserved; use `--check` for fresh read-only verification when needed.
 
+## Mobile product quality
+
+See [mobile quality standard](mobile-quality.md) for the native-grade interaction, performance, accessibility, reliability, privacy and real-device acceptance criteria. The directly installable PWA is the initial delivery approach; additional native integrations or store distribution require their own evidence and release plan. The standard documents remaining work; it does not change any existing launch lock.
+
 ## Production gates still open
 
 | Gate | Evidence outstanding |
