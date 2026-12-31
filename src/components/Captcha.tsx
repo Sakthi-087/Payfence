@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Button} from './ui/button';
 
 type WidgetOptions={
- sitekey:string;size:'compact';'response-field':false;
+ sitekey:string;size:'compact'|'flexible';theme:'light';'response-field':false;
  callback:(token:string)=>void;
  'expired-callback':()=>void;
  'timeout-callback':()=>void;
@@ -54,32 +54,50 @@ export function Captcha({keyValue,onToken}:{keyValue:string|null;onToken:(token:
  useEffect(()=>{
   if(!keyValue||!target.current)return;
   let active=true,widgetId:string|undefined,api:TurnstileApi|undefined;
+  let observer:ResizeObserver|undefined,currentSize:WidgetOptions['size']|undefined,generation=0;
   const invalidate=(reason:string)=>{if(active){onTokenRef.current('');setMessage(reason);}};
   const failed=(detail:string)=>invalidate('Security check unavailable. Try again. ('+detail+')');
   onTokenRef.current('');setMessage('');
-  void loadTurnstile().then(loaded=>{
-   if(!active||!target.current)return;
-   api=loaded;
+  const renderForWidth=()=>{
+   if(!active||!target.current||!api)return;
+   // The flexible widget is 65px tall but requires 300px of container width.
+   // Preserve the narrow form fallback; do not scale or crop the challenge.
+   const size=target.current.clientWidth>=300?'flexible':'compact';
+   if(size===currentSize)return;
+   currentSize=size;
+   const ownGeneration=++generation;
+   const current=()=>active&&generation===ownGeneration;
+   onTokenRef.current('');setMessage('');
+   if(widgetId!==undefined){
+    try{api.remove(widgetId);widgetId=undefined;}catch{failed('widget removal');return;}
+   }
    try{
     widgetId=api.render(target.current,{
-     sitekey:keyValue,size:'compact','response-field':false,
-     callback:token=>{if(active){setMessage('');onTokenRef.current(token);}},
-     'expired-callback':()=>invalidate('Security check expired. Try again.'),
-     'timeout-callback':()=>invalidate('Security check timed out. Try again.'),
+     sitekey:keyValue,size,theme:'light','response-field':false,
+     callback:token=>{if(current()){setMessage('');onTokenRef.current(token);}},
+     'expired-callback':()=>{if(current())invalidate('Security check expired. Try again.');},
+     'timeout-callback':()=>{if(current())invalidate('Security check timed out. Try again.');},
      'error-callback':code=>{
       const safeCode=typeof code==='string'||typeof code==='number'?String(code):'';
-      failed(/^[0-9]{4,8}$/.test(safeCode)?'code '+safeCode:'widget error');
+      if(current())failed(/^[0-9]{4,8}$/.test(safeCode)?'code '+safeCode:'widget error');
       return true;
      }
     });
-   }catch{failed('widget initialization');}
+   }catch{generation++;failed('widget initialization');}
+  };
+  void loadTurnstile().then(loaded=>{
+   if(!active||!target.current)return;
+   api=loaded;renderForWidth();
+   if(typeof ResizeObserver!=='undefined'){
+    observer=new ResizeObserver(renderForWidth);observer.observe(target.current);
+   }else window.addEventListener('resize',renderForWidth);
   },error=>{
    // Only display our own fixed failure categories, never provider details.
    const detail=error instanceof Error&&['loading timeout','script loading','initialization'].includes(error.message)?error.message:'script loading';
    failed(detail);
   });
   return ()=>{
-   active=false;
+   active=false;observer?.disconnect();window.removeEventListener('resize',renderForWidth);
    if(widgetId!==undefined)try{api?.remove(widgetId);}catch{/* disposed widget */}
   };
  },[keyValue,attempt]);

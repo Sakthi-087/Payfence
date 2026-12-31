@@ -3,7 +3,7 @@ import {test,expect,type Page} from '@playwright/test';
 // Fully synthetic challenge. No real Turnstile, credentials, provider email
 // or account deletion requests leave the browser in these tests.
 const stub=`
-let serial=0,loaded=false;
+let serial=0,loaded=false;const widgetCallbacks=new Map();
 const onload=new URL(document.currentScript.src).searchParams.get('onload');
 window.turnstile={
  // Real Turnstile rejects ready() on an async script. The stub must too.
@@ -11,7 +11,7 @@ window.turnstile={
  render:(el,opts)=>{
   if(!loaded)throw Error('Render called before explicit onload');
   const id=String(++serial);
-  el.dataset.mockId=id;el.dataset.mockSize=opts.size;
+  el.dataset.mockId=id;el.dataset.mockSize=opts.size;el.dataset.mockTheme=opts.theme;widgetCallbacks.set(id,opts.callback);
   for(const [name,fn] of [
     ['Complete test challenge',()=>opts.callback('synthetic-token-'+id)],
     ['Expire test challenge',()=>opts['expired-callback']()],
@@ -22,7 +22,7 @@ window.turnstile={
   }
   return id;
  },
- remove:id=>{const el=document.querySelector('[data-mock-id="'+id+'"]');if(el)el.replaceChildren()}
+ remove:id=>{const el=document.querySelector('[data-mock-id="'+id+'"]');if(el)el.replaceChildren();window.completeRemovedChallenge=()=>widgetCallbacks.get(id)('synthetic-removed-token-'+id);}
 };
 const ready=()=>{
  loaded=true;
@@ -187,4 +187,30 @@ test('fully configured delivery allows new opt-in',async({page})=>{
  await page.getByRole('button',{name:'Save preferences'}).click();
  await expect(page.getByText('Preferences saved.')).toBeVisible();
  expect(calls).toMatchObject([{path:'/api/preferences',body:{emailReminders:true,leadDays:7}}]);
+});
+
+
+test('challenge uses available form width, a light theme, and rejects callbacks from resized widgets',async({page})=>{
+ const calls=await mocked(page);
+ const challenge=page.locator('[data-mock-size]');
+ const signIn=page.getByRole('button',{name:'Sign in',exact:true});
+ await page.getByLabel('Email',{exact:true}).fill('fixture@example.com');
+ await page.getByLabel('Password',{exact:true}).fill('synthetic-password');
+ await expect(challenge).toHaveAttribute('data-mock-size','compact');
+ await expect(challenge).toHaveAttribute('data-mock-theme','light');
+ await page.getByRole('button',{name:'Complete test challenge'}).click();
+ await expect(signIn).toBeEnabled();
+ await page.setViewportSize({width:390,height:844});
+ await expect(challenge).toHaveAttribute('data-mock-size','flexible');
+ await expect(signIn).toBeDisabled();
+ await page.evaluate(()=>(window as unknown as {completeRemovedChallenge:()=>void}).completeRemovedChallenge());
+ await expect(signIn).toBeDisabled();
+ await page.getByRole('button',{name:'Complete test challenge'}).click();
+ await expect(signIn).toBeEnabled();
+ await page.setViewportSize({width:320,height:844});
+ await expect(challenge).toHaveAttribute('data-mock-size','compact');
+ await expect(signIn).toBeDisabled();
+ await expect(page.getByRole('button',{name:'Complete test challenge'})).toHaveCount(1);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ expect(calls).toHaveLength(0);
 });
