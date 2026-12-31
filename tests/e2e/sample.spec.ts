@@ -45,13 +45,13 @@ test('mobile tracker can add, filter, edit, review, and delete a renewal',async(
  await page.getByRole('button',{name:'Renewal review',exact:true}).click();
  await expect(page.getByText('Test cloud',{exact:true})).toBeVisible();
  const review=page.locator('.card > div').filter({hasText:'Test cloud'}).filter({has:page.getByRole('button',{name:'Confirm renewal'})});
- page.once('dialog',d=>d.accept());
  await review.getByRole('button',{name:'Confirm renewal'}).click();
+ await page.getByRole('dialog',{name:'Confirm renewal'}).getByRole('button',{name:'Confirm renewal'}).click();
  await expect(page.getByText('Test cloud',{exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'Subscriptions',exact:true}).click();
  await item.getByRole('button',{name:'Edit Test cloud'}).click();
- page.once('dialog',d=>d.accept());
  await page.getByRole('button',{name:'Delete',exact:true}).click();
+ await page.getByRole('button',{name:'Remove subscription',exact:true}).click();
  await expect(page.getByText('No subscriptions found')).toBeVisible();
 });
 

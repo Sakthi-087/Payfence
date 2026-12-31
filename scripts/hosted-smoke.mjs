@@ -226,8 +226,8 @@ async function main(){
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await nav('Renewal review');
     await expect(page.getByText(entry.name,{exact:true})).toBeVisible();
-    page.once('dialog',d=>d.accept());
     await page.getByRole('button',{name:'Confirm renewal'}).click();
+    await page.getByRole('dialog',{name:'Confirm renewal'}).getByRole('button',{name:'Confirm renewal'}).click();
     await expect(page.getByText(entry.name,{exact:true})).toHaveCount(0);
     const updated=(await (await status('subscriptions','GET',undefined,200,'Hosted updated list')).json()).items[0];
     verify(updated.id===item.id&&Number(updated.amount)===299&&!updated.review&&updated.nextDate==='2099-02-15','Password login, edit, persistence and renewal review work');

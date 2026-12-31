@@ -69,7 +69,7 @@
  .field input:not([type=checkbox]),.field select,.field textarea,.select,.search input{font-size:16px}
  .field input:not([type=checkbox]),.field select,.select{min-height:46px}
  .main button,.auth-panel button,.app-dialog button{min-height:44px}
- .app-dialog{top:auto;left:0;bottom:0;transform:none;width:100%;max-width:none;max-height:calc(100dvh - env(safe-area-inset-top,0px) - 12px);border-radius:20px 20px 0 0;padding:20px max(18px,env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) max(18px,env(safe-area-inset-left,0px))}
+ .app-dialog{top:auto;left:0;bottom:var(--dialog-bottom-offset,0px);transform:none;width:100%;max-width:none;max-height:calc(min(100dvh,var(--dialog-viewport-height,100dvh)) - env(safe-area-inset-top,0px) - 12px);border-radius:20px 20px 0 0;padding:20px max(18px,env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) max(18px,env(safe-area-inset-left,0px))}
  .toast{bottom:calc(var(--bottom-nav) + env(safe-area-inset-bottom,0px) + 12px);right:12px;max-width:calc(100% - 24px)}
 }
 @media(max-width:355px){.workspace-actions{grid-template-columns:1fr 1fr}.workspace-actions .primary-add{grid-column:1/-1}.workspace-actions .select{max-width:none;width:100%}.metric strong{font-size:22px}}
@@ -174,3 +174,18 @@
 .connection-notice svg{flex-shrink:0;margin-top:2px}
 .connection-notice strong{font-size:14px;font-weight:750}
 .connection-notice p{font-size:13px;line-height:1.45;margin:3px 0 0;overflow-wrap:anywhere}
+
+/* Keep mobile sheets above a soft keyboard; reduced-motion users get no motion. */
+.app-dialog{scroll-padding-block:12px}
+@media(max-width:760px) and (prefers-reduced-motion:no-preference){
+ .app-dialog[data-state="open"]{animation:sheet-enter .16s ease-out}
+ @keyframes sheet-enter{from{opacity:0;translate:0 12px}to{opacity:1;translate:0 0}}
+}
+
+.confirm-panel{border:1px solid #ebc9c5;background:#fff5f4;border-radius:12px;padding:16px;display:grid;gap:9px;overflow-wrap:anywhere}
+.confirm-panel h3{font-size:15px;font-weight:750;color:#9c3734}
+.confirm-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:15px;background:#f3f7f0;border:1px solid var(--line);border-radius:12px;font-size:14px;align-items:baseline}
+.confirm-summary strong,.confirm-summary time{overflow-wrap:anywhere}
+.confirm-summary span{color:var(--muted)}
+.confirm-summary b,.confirm-summary time{text-align:right}
+@media(max-width:760px){.app-dialog .confirm-panel button,.app-dialog form button:not(.dialog-close){min-height:48px}}
