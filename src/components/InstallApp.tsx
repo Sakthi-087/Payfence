@@ -64,6 +64,6 @@ export function InstallCard(){
     </ul>
    </details>
   </>}
-  <p className="muted mt-3">An internet connection is required. Financial records are not saved for offline access.</p>
+  <p className="muted mt-3">Account access requires a connection. Financial records are not saved for offline access.</p>
  </section>;
 }

@@ -119,3 +119,19 @@ describe('account context boundary',()=>{
   await expect(pending).rejects.toMatchObject({status:409});
  });
 });
+
+describe('offline request handling',()=>{
+ it('does not initiate or defer a write when the browser reports offline',async()=>{
+  const fetcher=vi.fn();
+  vi.stubGlobal('navigator',{onLine:false});
+  vi.stubGlobal('fetch',fetcher);
+  await expect(api('subscriptions','POST',{name:'Fictional'})).rejects.toMatchObject({status:503,message:'You are offline. Reconnect before trying again.'});
+  expect(fetcher).not.toHaveBeenCalled();
+ });
+ it('describes a dropped write as unconfirmed without automatically retrying',async()=>{
+  const fetcher=vi.fn().mockRejectedValue(new TypeError('connection dropped'));
+  vi.stubGlobal('fetch',fetcher);
+  await expect(api('subscriptions','POST',{name:'Fictional'})).rejects.toMatchObject({status:503,message:expect.stringContaining('result could not be confirmed')});
+  expect(fetcher).toHaveBeenCalledTimes(1);
+ });
+});

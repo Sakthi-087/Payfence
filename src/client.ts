@@ -1,3 +1,4 @@
+import {browserOnline} from './connectivity';
 import type {Entry,Subscription,Preferences} from './shared/domain';
 import {accountContext,checkSessionMarker,invalidateSession,publishSessionChange,sessionGeneration,withCookieLock} from './session-boundary';
 export type Config={configured:boolean;turnstileSiteKey:string|null;emailRemindersConfigured:boolean};
@@ -8,7 +9,16 @@ let refreshing:Promise<boolean>|null=null;
 let loggingOut=false;
 const unavailable=()=>new ApiError('Service temporarily unavailable. Try again later.',503);
 const changed=()=>new ApiError('Your account session changed. Sign in again if needed.',409);
-async function safeFetch(path:string,options:RequestInit){try{return await fetch(path,{...options,redirect:'error'});}catch{throw unavailable();}}
+async function safeFetch(path:string,options:RequestInit){
+ if(!browserOnline())throw new ApiError('You are offline. Reconnect before trying again.',503);
+ try{return await fetch(path,{...options,redirect:'error'});}
+ catch{
+  // A write might have reached the server before the connection was lost.
+  // Never automatically resend it or tell the user it definitely failed.
+  if(options.method&&options.method!=='GET')throw new ApiError('Connection interrupted. The result could not be confirmed. Check the current state before trying again.',503);
+  throw unavailable();
+ }
+}
 function ensureCurrent(epoch:number){checkSessionMarker();if(epoch!==sessionGeneration())throw changed();}
 async function refresh(epoch:number,expected:string){
  if(!refreshing)refreshing=withCookieLock(async()=>{

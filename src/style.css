@@ -168,3 +168,9 @@
 .skip-link:focus{transform:none;outline:3px solid #789541;outline-offset:2px}
 #workspace-heading:focus-visible{outline:2px solid #789541;outline-offset:4px;border-radius:3px}
 .app-dialog fieldset{min-width:0;border:0;padding:0;margin:0}
+
+/* Keep connectivity feedback in normal document flow, away from OS gestures. */
+.connection-notice{display:flex;align-items:flex-start;gap:11px;padding:13px 15px;border:1px solid #e1d5b3;border-radius:12px;background:#fff7e3;color:#584314;margin:0 0 16px}
+.connection-notice svg{flex-shrink:0;margin-top:2px}
+.connection-notice strong{font-size:14px;font-weight:750}
+.connection-notice p{font-size:13px;line-height:1.45;margin:3px 0 0;overflow-wrap:anywhere}
